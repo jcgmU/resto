@@ -1,13 +1,17 @@
-export type TableStatus = 'AVAILABLE' | 'OCCUPIED' | 'RESERVED' | 'DISABLED' | 'active' | 'inactive';
+export type TableLifecycle = 'active' | 'inactive' | 'deleted';
+export type TableEffectiveStatus = 'AVAILABLE' | 'OCCUPIED' | 'RESERVED' | 'DISABLED';
+export type TableStatus = TableEffectiveStatus | TableLifecycle;
 
 export interface TableDTO {
   tableId: string;
   tenantId: string;
   label: string;
   status: TableStatus;
+  lifecycle?: TableLifecycle;
   zoneId?: string;
   capacity?: number;
   createdAt: string;
+  deletedAt?: string;
 }
 
 export interface ZoneDTO {

@@ -172,7 +172,7 @@ const config = {
       "value": "prisma-client-js"
     },
     "output": {
-      "value": "C:\\Users\\jcgm1\\OneDrive\\Desktop\\Resto\\Resto\\services\\catalog\\src\\generated\\client",
+      "value": "C:\\Users\\jcgm1\\Projects\\resto-integracion\\services\\catalog\\src\\generated\\client",
       "fromEnvVar": null
     },
     "config": {
@@ -190,7 +190,7 @@ const config = {
       }
     ],
     "previewFeatures": [],
-    "sourceFilePath": "C:\\Users\\jcgm1\\OneDrive\\Desktop\\Resto\\Resto\\services\\catalog\\prisma\\schema.prisma",
+    "sourceFilePath": "C:\\Users\\jcgm1\\Projects\\resto-integracion\\services\\catalog\\prisma\\schema.prisma",
     "isCustomOutput": true
   },
   "relativeEnvPaths": {

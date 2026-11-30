@@ -22,9 +22,10 @@ export class PrismaPaymentRepository implements PaymentRepository {
     };
   }
 
-  async save(tenantId: string, payment: PaymentDTO): Promise<PaymentDTO> {
+  async save(tenantId: string, payment: PaymentDTO, tx?: any): Promise<PaymentDTO> {
+    const client = tx || this.prisma;
     try {
-      const created = await this.prisma.payment.create({
+      const created = await client.payment.create({
         data: {
           id: payment.id,
           tenantId,
@@ -43,7 +44,7 @@ export class PrismaPaymentRepository implements PaymentRepository {
       return this.mapToDTO(created);
     } catch (err: any) {
       if (err?.code === 'P2002' || err?.message?.includes('Unique constraint')) {
-        const existing = await this.findBySession(tenantId, payment.sessionId);
+        const existing = await this.findBySession(tenantId, payment.sessionId, tx);
         if (existing) {
           return existing;
         }
@@ -52,8 +53,9 @@ export class PrismaPaymentRepository implements PaymentRepository {
     }
   }
 
-  async findBySession(tenantId: string, sessionId: string): Promise<PaymentDTO | null> {
-    const found = await this.prisma.payment.findUnique({
+  async findBySession(tenantId: string, sessionId: string, tx?: any): Promise<PaymentDTO | null> {
+    const client = tx || this.prisma;
+    const found = await client.payment.findUnique({
       where: {
         tenantId_sessionId: {
           tenantId,
@@ -66,5 +68,29 @@ export class PrismaPaymentRepository implements PaymentRepository {
       return null;
     }
     return this.mapToDTO(found);
+  }
+
+  async updateInvoiceStatus(
+    tenantId: string,
+    paymentId: string,
+    data: { invoiceStatus: string; invoiceRef?: string; invoiceError?: string },
+    tx?: any
+  ): Promise<PaymentDTO> {
+    const client = tx || this.prisma;
+    const existing = await client.payment.findFirst({
+      where: { id: paymentId, tenantId },
+    });
+    if (!existing) {
+      throw new Error(`Payment ${paymentId} not found for tenant ${tenantId}`);
+    }
+    const updated = await client.payment.update({
+      where: { id: paymentId },
+      data: {
+        invoiceStatus: data.invoiceStatus,
+        invoiceRef: data.invoiceRef ?? null,
+        invoiceError: data.invoiceError ?? null,
+      },
+    });
+    return this.mapToDTO(updated);
   }
 }

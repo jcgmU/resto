@@ -29,7 +29,7 @@ export class CreateReservationUseCaseImpl {
     }
 
     const table = await this.tableRepo.findById(input.tenantId, input.tableId);
-    if (!table) {
+    if (!table || table.status === 'deleted') {
       throw new DomainError('TABLE_NOT_FOUND', `Mesa ${input.tableId} no encontrada`);
     }
 
@@ -180,7 +180,7 @@ export class UpdateReservationUseCaseImpl {
       }
       if (this.tableRepo) {
         const table = await this.tableRepo.findById(input.tenantId, input.tableId);
-        if (!table) {
+        if (!table || table.status === 'deleted') {
           throw new DomainError('TABLE_NOT_FOUND', `Mesa ${input.tableId} no encontrada`);
         }
       }

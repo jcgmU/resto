@@ -5,6 +5,8 @@ import {
   ReservationRepository,
   QrCodeGenerator,
   TableDTO,
+  TableLifecycle,
+  TableStatus,
   ZoneDTO,
   ReservationDTO,
   ReservationStatus,
@@ -14,14 +16,40 @@ import {
   IdentitySettingsPort,
   OperatingMode,
 } from '@packages/shared-types';
+import {
+  MAX_TABLES_PER_TENANT,
+  normalizeTableLabel,
+  parseTableStatusInput,
+} from '../../domain/tableBatch';
+
+type StoredTable = TableDTO & { qrKey: string; labelKey?: string; updatedAt?: string };
+
+function toTableDTO(stored: StoredTable): TableDTO {
+  const { qrKey: _qr, labelKey: _lk, updatedAt: _up, ...dto } = stored;
+  return {
+    ...dto,
+    capacity: dto.capacity ?? 4,
+  };
+}
+
+function toPersistedLifecycle(status: TableStatus | undefined): TableLifecycle {
+  if (status === 'deleted') return 'deleted';
+  const parsed = parseTableStatusInput(status);
+  return parsed ?? 'active';
+}
 
 export class InMemoryTableRepository implements TableRepository {
-  public tables: (TableDTO & { qrKey: string })[] = [
+  private sessionRepo?: TableSessionRepository;
+  private reservationRepo?: ReservationRepository;
+
+  public tables: StoredTable[] = [
     {
       tableId: 'tb-1',
       tenantId: 't-1',
       label: 'Mesa 1',
+      labelKey: 'mesa 1',
       status: 'active',
+      capacity: 4,
       qrKey: 'k-1',
       createdAt: new Date().toISOString(),
     },
@@ -29,42 +57,286 @@ export class InMemoryTableRepository implements TableRepository {
       tableId: 'tb-inactive',
       tenantId: 't-1',
       label: 'Mesa Inactiva',
+      labelKey: 'mesa inactiva',
       status: 'inactive',
+      capacity: 4,
       qrKey: 'k-1',
       createdAt: new Date().toISOString(),
     },
   ];
 
-  async save(tenantId: string, table: TableDTO & { qrKey: string }): Promise<TableDTO> {
+  constructor(sessionRepo?: TableSessionRepository, reservationRepo?: ReservationRepository) {
+    this.sessionRepo = sessionRepo;
+    this.reservationRepo = reservationRepo;
+  }
+
+  setSessionRepository(repo: TableSessionRepository): void {
+    this.sessionRepo = repo;
+  }
+
+  setReservationRepository(repo: ReservationRepository): void {
+    this.reservationRepo = repo;
+  }
+
+  private getLabelKey(t: { label: string; labelKey?: string }): string {
+    if (t.labelKey) return t.labelKey;
+    try {
+      return normalizeTableLabel(t.label).labelKey;
+    } catch {
+      return t.label.trim().toLocaleLowerCase('es');
+    }
+  }
+
+  async save(tenantId: string, table: TableDTO & { qrKey: string; labelKey?: string }): Promise<TableDTO> {
     const existingIndex = this.tables.findIndex(
       (t) => t.tenantId === tenantId && t.tableId === table.tableId
     );
+    const labelKey = this.getLabelKey(table);
+    const persistedStatus = toPersistedLifecycle(table.status);
+    const stored: StoredTable = {
+      ...table,
+      tenantId,
+      capacity: table.capacity ?? 4,
+      status: persistedStatus,
+      labelKey,
+      ...(persistedStatus === 'deleted' && table.deletedAt ? { deletedAt: table.deletedAt } : {}),
+    };
     if (existingIndex >= 0) {
-      this.tables[existingIndex] = { ...table, tenantId };
+      this.tables[existingIndex] = stored;
     } else {
-      this.tables.push({ ...table, tenantId });
+      this.tables.push(stored);
     }
-    const { qrKey: _, ...dto } = table;
-    return dto;
+    return toTableDTO(stored);
   }
 
   async findById(tenantId: string, tableId: string): Promise<(TableDTO & { qrKey: string }) | null> {
     const found = this.tables.find((t) => t.tenantId === tenantId && t.tableId === tableId);
-    return found ? { ...found } : null;
+    if (!found) return null;
+    const { labelKey: _lk, updatedAt: _up, ...rest } = found;
+    return { ...rest, capacity: rest.capacity ?? 4 };
   }
 
   async listByTenant(tenantId: string): Promise<TableDTO[]> {
     return this.tables
-      .filter((t) => t.tenantId === tenantId)
-      .map(({ qrKey: _, ...dto }) => ({
-        ...dto,
-        capacity: dto.capacity ?? 4,
-        status: dto.status ?? 'AVAILABLE',
-      }));
+      .filter((t) => t.tenantId === tenantId && t.status !== 'deleted')
+      .map(toTableDTO);
   }
 
-  async delete(tenantId: string, tableId: string): Promise<void> {
-    this.tables = this.tables.filter((t) => !(t.tenantId === tenantId && t.tableId === tableId));
+  async createMany(
+    tenantId: string,
+    tables: Array<TableDTO & { qrKey: string; labelKey?: string }>
+  ): Promise<TableDTO[]> {
+    const liveTables = this.tables.filter(
+      (t) => t.tenantId === tenantId && t.status !== 'deleted'
+    );
+
+    const existingKeys = new Set<string>(liveTables.map((t) => this.getLabelKey(t)));
+    const batchSeenKeys = new Set<string>();
+    const conflicts: string[] = [];
+
+    for (const incoming of tables) {
+      const key = this.getLabelKey(incoming);
+      if (existingKeys.has(key) || batchSeenKeys.has(key)) {
+        if (!conflicts.includes(key)) {
+          conflicts.push(key);
+        }
+      }
+      batchSeenKeys.add(key);
+    }
+
+    if (conflicts.length > 0) {
+      throw new DomainError('TABLE_LABEL_TAKEN', 'Table label already exists', {
+        conflicts,
+      });
+    }
+
+    if (liveTables.length + tables.length > MAX_TABLES_PER_TENANT) {
+      throw new DomainError(
+        'TABLE_LIMIT_EXCEEDED',
+        `Maximum of ${MAX_TABLES_PER_TENANT} live tables per tenant exceeded`,
+        {
+          current: liveTables.length,
+          requested: tables.length,
+          max: MAX_TABLES_PER_TENANT,
+        }
+      );
+    }
+
+    const created: TableDTO[] = [];
+    for (const incoming of tables) {
+      const stored: StoredTable = {
+        ...incoming,
+        tenantId,
+        capacity: incoming.capacity ?? 4,
+        status: toPersistedLifecycle(incoming.status),
+        labelKey: this.getLabelKey(incoming),
+      };
+      this.tables.push(stored);
+      created.push(toTableDTO(stored));
+    }
+
+    return created;
+  }
+
+  async updateMany(
+    tenantId: string,
+    updates: Array<{
+      tableId: string;
+      label?: string;
+      labelKey?: string;
+      status?: TableStatus;
+      lifecycle?: 'active' | 'inactive';
+      zoneId?: string;
+      capacity?: number;
+    }>
+  ): Promise<TableDTO[]> {
+    const missingIds: string[] = [];
+    const targetIndices = new Map<string, number>();
+
+    for (const u of updates) {
+      if (u.status !== undefined) {
+        const parsed = parseTableStatusInput(u.status);
+        if (!parsed) {
+          throw new DomainError('VALIDATION_ERROR', 'Estado de mesa inválido');
+        }
+      }
+      const idx = this.tables.findIndex(
+        (t) => t.tenantId === tenantId && t.tableId === u.tableId && t.status !== 'deleted'
+      );
+      if (idx === -1) {
+        missingIds.push(u.tableId);
+      } else {
+        targetIndices.set(u.tableId, idx);
+      }
+    }
+
+    if (missingIds.length > 0) {
+      throw new DomainError('TABLE_NOT_FOUND', `Table ${missingIds[0]} not found`, {
+        tableIds: missingIds,
+      });
+    }
+
+    const updateByTableId = new Map(updates.map((u) => [u.tableId, u]));
+    const liveTables = this.tables.filter(
+      (t) => t.tenantId === tenantId && t.status !== 'deleted'
+    );
+
+    const finalKeys = new Set<string>();
+    const conflicts: string[] = [];
+
+    for (const table of liveTables) {
+      const pending = updateByTableId.get(table.tableId);
+      const finalKey =
+        pending && pending.label !== undefined
+          ? pending.labelKey ?? normalizeTableLabel(pending.label).labelKey
+          : this.getLabelKey(table);
+
+      if (finalKeys.has(finalKey)) {
+        if (!conflicts.includes(finalKey)) {
+          conflicts.push(finalKey);
+        }
+      } else {
+        finalKeys.add(finalKey);
+      }
+    }
+
+    if (conflicts.length > 0) {
+      throw new DomainError('TABLE_LABEL_TAKEN', 'Table label already exists', {
+        conflicts,
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatedDtos: TableDTO[] = [];
+
+    for (const u of updates) {
+      const idx = targetIndices.get(u.tableId)!;
+      const current = this.tables[idx];
+      const nextLabel = u.label !== undefined ? u.label : current.label;
+      const nextLabelKey =
+        u.label !== undefined
+          ? u.labelKey ?? normalizeTableLabel(u.label).labelKey
+          : this.getLabelKey(current);
+
+      let nextStatus = current.status;
+      if (u.status !== undefined) {
+        nextStatus = parseTableStatusInput(u.status)!;
+      } else if (u.lifecycle !== undefined) {
+        nextStatus = u.lifecycle;
+      }
+
+      const nextZoneId =
+        u.zoneId !== undefined ? (u.zoneId === '' ? undefined : u.zoneId) : current.zoneId;
+      const nextCapacity = u.capacity !== undefined ? u.capacity : current.capacity;
+
+      const updated: StoredTable = {
+        ...current,
+        label: nextLabel,
+        labelKey: nextLabelKey,
+        status: nextStatus,
+        zoneId: nextZoneId,
+        capacity: nextCapacity,
+        updatedAt: nowIso,
+      };
+      this.tables[idx] = updated;
+      updatedDtos.push(toTableDTO(updated));
+    }
+
+    return updatedDtos;
+  }
+
+  async softDeleteMany(
+    tenantId: string,
+    items: Array<{ tableId: string; deletedAt: string; newQrKey: string }>
+  ): Promise<{
+    deleted: string[];
+    failed: Array<{
+      tableId: string;
+      code: 'TABLE_HAS_ACTIVE_SESSION' | 'TABLE_HAS_ACTIVE_RESERVATION' | 'TABLE_NOT_FOUND';
+    }>;
+  }> {
+    const deleted: string[] = [];
+    const failed: Array<{
+      tableId: string;
+      code: 'TABLE_HAS_ACTIVE_SESSION' | 'TABLE_HAS_ACTIVE_RESERVATION' | 'TABLE_NOT_FOUND';
+    }> = [];
+
+    for (const item of items) {
+      const idx = this.tables.findIndex(
+        (t) => t.tenantId === tenantId && t.tableId === item.tableId
+      );
+      if (idx === -1 || this.tables[idx].status === 'deleted') {
+        failed.push({ tableId: item.tableId, code: 'TABLE_NOT_FOUND' });
+        continue;
+      }
+
+      if (this.sessionRepo) {
+        const activeSession = await this.sessionRepo.findActiveByTable(tenantId, item.tableId);
+        if (activeSession && (activeSession.status === 'active' || activeSession.status === 'billRequested')) {
+          failed.push({ tableId: item.tableId, code: 'TABLE_HAS_ACTIVE_SESSION' });
+          continue;
+        }
+      }
+
+      if (this.reservationRepo) {
+        const reservations = await this.reservationRepo.listByTable(tenantId, item.tableId);
+        if (reservations.some((r) => r.status === 'active')) {
+          failed.push({ tableId: item.tableId, code: 'TABLE_HAS_ACTIVE_RESERVATION' });
+          continue;
+        }
+      }
+
+      this.tables[idx] = {
+        ...this.tables[idx],
+        status: 'deleted',
+        deletedAt: item.deletedAt,
+        qrKey: item.newQrKey,
+        updatedAt: item.deletedAt,
+      };
+      deleted.push(item.tableId);
+    }
+
+    return { deleted, failed };
   }
 }
 
@@ -84,6 +356,17 @@ export class InMemoryTableSessionRepository implements TableSessionRepository {
   }
 
   async save(tenantId: string, session: TableSessionDTO, _ttlSeconds: number): Promise<TableSessionDTO> {
+    if (session.status === 'active') {
+      const existing = this.sessions.find(
+        (s) =>
+          s.tenantId === tenantId &&
+          s.tableId === session.tableId &&
+          (s.status === 'active' || s.status === 'billRequested')
+      );
+      if (existing && existing.sessionId !== session.sessionId) {
+        return { ...existing };
+      }
+    }
     const index = this.sessions.findIndex((s) => s.tenantId === tenantId && s.sessionId === session.sessionId);
     if (index >= 0) {
       this.sessions[index] = { ...session, tenantId };
@@ -174,7 +457,10 @@ export class InMemoryTableSessionRepository implements TableSessionRepository {
 
   async touch(tenantId: string, sessionId: string, ttlSeconds: number): Promise<void> {
     const index = this.sessions.findIndex((s) => s.tenantId === tenantId && s.sessionId === sessionId);
-    if (index !== -1) {
+    if (
+      index !== -1 &&
+      (this.sessions[index].status === 'active' || this.sessions[index].status === 'billRequested')
+    ) {
       this.sessions[index].expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
     }
   }

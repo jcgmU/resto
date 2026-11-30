@@ -1,5 +1,6 @@
 const ACCESS_TOKEN_KEY = 'resto_access_token';
 const REFRESH_TOKEN_KEY = 'resto_refresh_token';
+const USER_KEY = 'resto_user';
 
 function getStoredToken(): string | null {
   if (typeof window !== 'undefined' && window.localStorage) {
@@ -21,11 +22,12 @@ function isJwtExpired(token: string): boolean {
     if (parts.length !== 3) return false;
     const base64Url = parts[1];
     const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
     let decoded: string;
     if (typeof atob === 'function') {
-      decoded = atob(base64);
+      decoded = atob(padded);
     } else if (typeof Buffer !== 'undefined') {
-      decoded = Buffer.from(base64, 'base64').toString('utf-8');
+      decoded = Buffer.from(padded, 'base64').toString('utf-8');
     } else {
       return false;
     }
@@ -42,16 +44,17 @@ function isJwtExpired(token: string): boolean {
 export class ApiClient {
   private static _token: string | null = getStoredToken();
   private static _refreshToken: string | null = getStoredRefreshToken();
-  private static _refreshPromise: Promise<string | null> | null = null;
+  private static _authGeneration = 0;
+  private static _refreshPromise: Promise<{ accessToken: string; refreshToken?: string } | null> | null = null;
+  private static _refreshGeneration: number | null = null;
 
-  static get token(): string | null {
-    if (this._token === null && typeof window !== 'undefined' && window.localStorage) {
-      this._token = window.localStorage.getItem(ACCESS_TOKEN_KEY);
-    }
-    return this._token;
+  private static _bumpGeneration(): void {
+    this._authGeneration += 1;
+    this._refreshPromise = null;
+    this._refreshGeneration = null;
   }
 
-  static set token(val: string | null) {
+  private static _writeAccessToken(val: string | null): void {
     this._token = val;
     if (typeof window !== 'undefined' && window.localStorage) {
       if (val) {
@@ -62,14 +65,7 @@ export class ApiClient {
     }
   }
 
-  static get refreshToken(): string | null {
-    if (this._refreshToken === null && typeof window !== 'undefined' && window.localStorage) {
-      this._refreshToken = window.localStorage.getItem(REFRESH_TOKEN_KEY);
-    }
-    return this._refreshToken;
-  }
-
-  static set refreshToken(val: string | null) {
+  private static _writeRefreshToken(val: string | null): void {
     this._refreshToken = val;
     if (typeof window !== 'undefined' && window.localStorage) {
       if (val) {
@@ -80,9 +76,104 @@ export class ApiClient {
     }
   }
 
+  private static _applyRefreshedTokens(accessToken: string, refreshToken?: string): void {
+    this._writeAccessToken(accessToken);
+    if (refreshToken) {
+      this._writeRefreshToken(refreshToken);
+    }
+  }
+
+  static get token(): string | null {
+    if (this._token === null && typeof window !== 'undefined' && window.localStorage) {
+      this._token = window.localStorage.getItem(ACCESS_TOKEN_KEY);
+    }
+    return this._token;
+  }
+
+  static set token(val: string | null) {
+    this._bumpGeneration();
+    this._writeAccessToken(val);
+  }
+
+  static get refreshToken(): string | null {
+    if (this._refreshToken === null && typeof window !== 'undefined' && window.localStorage) {
+      this._refreshToken = window.localStorage.getItem(REFRESH_TOKEN_KEY);
+    }
+    return this._refreshToken;
+  }
+
+  static set refreshToken(val: string | null) {
+    this._bumpGeneration();
+    this._writeRefreshToken(val);
+  }
+
+  private static _createSessionExpiredError(): any {
+    const sessionExpiredError: any = new Error('Tu sesión ha expirado. Por favor, inicia sesión nuevamente.');
+    sessionExpiredError.status = 401;
+    sessionExpiredError.code = 'SESSION_EXPIRED';
+    return sessionExpiredError;
+  }
+
+  private static async _performRefresh(
+    baseUrl: string,
+    refreshGen: number,
+    refreshTokenToUse: string
+  ): Promise<{ accessToken: string; refreshToken?: string } | null> {
+    let refreshedTokens: { accessToken: string; refreshToken?: string } | null = null;
+    try {
+      const refreshRes = await fetch(`${baseUrl}/v1/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: refreshTokenToUse }),
+      });
+      if (refreshRes.status === 200) {
+        const data = await refreshRes.json();
+        const accessToken = data?.accessToken || data?.tokens?.accessToken;
+        const refreshToken = data?.refreshToken ?? data?.tokens?.refreshToken;
+        if (accessToken) {
+          refreshedTokens = { accessToken, refreshToken };
+        }
+      }
+    } catch {
+      // Error de red en refresh
+    } finally {
+      if (this._refreshGeneration === refreshGen) {
+        this._refreshPromise = null;
+        this._refreshGeneration = null;
+      }
+    }
+
+    // Si la generación cambió mientras el refresh estaba en vuelo (logout o nuevo login),
+    // ignoramos el resultado para no pisar ni limpiar la nueva sesión.
+    if (this._authGeneration !== refreshGen) {
+      return null;
+    }
+
+    if (refreshedTokens?.accessToken) {
+      this._applyRefreshedTokens(refreshedTokens.accessToken, refreshedTokens.refreshToken);
+      return refreshedTokens;
+    }
+
+    this.clearAuth();
+    if (typeof window !== 'undefined' && window.location) {
+      try {
+        window.location.href = '/login';
+      } catch {
+        // fallback en entornos donde location.href es de sólo lectura
+      }
+    }
+    return null;
+  }
+
   static async getValidAccessToken(forceRefresh = false): Promise<string | null> {
-    if (this._refreshPromise) {
-      return this._refreshPromise;
+    const currentGen = this._authGeneration;
+
+    if (this._refreshPromise && this._refreshGeneration === currentGen) {
+      const refreshed = await this._refreshPromise;
+      if (this._authGeneration !== currentGen) {
+        return null;
+      }
+      return refreshed?.accessToken ?? null;
     }
 
     if (!forceRefresh && this.token && !isJwtExpired(this.token)) {
@@ -95,42 +186,21 @@ export class ApiClient {
     }
 
     const baseUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
+    this._refreshGeneration = currentGen;
+    this._refreshPromise = this._performRefresh(baseUrl, currentGen, currentRefreshToken);
 
-    this._refreshPromise = (async () => {
-      try {
-        const refreshRes = await fetch(`${baseUrl}/v1/auth/refresh`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refreshToken: currentRefreshToken }),
-        });
-
-        if (refreshRes.status === 200) {
-          const data = await refreshRes.json();
-          const accessToken = data?.accessToken || data?.tokens?.accessToken;
-          const refreshToken = data?.refreshToken ?? data?.tokens?.refreshToken;
-          if (accessToken) {
-            ApiClient.token = accessToken;
-            if (refreshToken) {
-              ApiClient.refreshToken = refreshToken;
-            }
-            return accessToken;
-          }
-        }
-        return null;
-      } catch {
-        return null;
-      } finally {
-        ApiClient._refreshPromise = null;
-      }
-    })();
-
-    return this._refreshPromise;
+    const refreshed = await this._refreshPromise;
+    if (this._authGeneration !== currentGen) {
+      return null;
+    }
+    return refreshed?.accessToken ?? null;
   }
 
   static async request(url: string, options: any = {}): Promise<any> {
     const baseUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
     const fullUrl = url.startsWith('http') ? url : `${baseUrl}${url}`;
-    
+
+    const requestGeneration = ApiClient._authGeneration;
     const token = ApiClient.token;
     const headers = {
       'Content-Type': 'application/json',
@@ -140,51 +210,71 @@ export class ApiClient {
 
     try {
       const res = await fetch(fullUrl, { ...options, headers });
-      
+
       if (
         res.status === 401 &&
         !options._retried &&
-        url !== '/v1/auth/refresh' &&
-        ApiClient.refreshToken
+        url !== '/v1/auth/refresh'
       ) {
-        const tokenNeedsRefresh = !ApiClient.token || ApiClient.token === token;
-        const newToken = await ApiClient.getValidAccessToken(tokenNeedsRefresh);
-
-        if (newToken) {
+        // Si la sesión sigue en la misma generación y otra petición hermana ya rotó el accessToken,
+        // reintentamos directamente con el nuevo token sin disparar otro refresh.
+        if (
+          ApiClient._authGeneration === requestGeneration &&
+          ApiClient.token &&
+          ApiClient.token !== token
+        ) {
           return ApiClient.request(url, { ...options, _retried: true });
         }
 
-        ApiClient.clearAuth();
-        if (typeof window !== 'undefined' && window.location) {
-          try {
-            window.location.href = '/login';
-          } catch {
-            // fallback en entornos donde location.href es de sólo lectura
+        // Si seguimos en la misma generación y hay refreshToken disponible, coordinamos un único refresh.
+        if (
+          ApiClient._authGeneration === requestGeneration &&
+          ApiClient.refreshToken
+        ) {
+          if (!ApiClient._refreshPromise || ApiClient._refreshGeneration !== requestGeneration) {
+            ApiClient._refreshGeneration = requestGeneration;
+            ApiClient._refreshPromise = ApiClient._performRefresh(
+              baseUrl,
+              requestGeneration,
+              ApiClient.refreshToken
+            );
           }
+
+          const refreshedTokens = await ApiClient._refreshPromise;
+
+          if (
+            ApiClient._authGeneration === requestGeneration &&
+            refreshedTokens?.accessToken
+          ) {
+            return ApiClient.request(url, { ...options, _retried: true });
+          }
+
+          throw ApiClient._createSessionExpiredError();
         }
-        const sessionExpiredError: any = new Error('Tu sesión ha expirado. Por favor, inicia sesión nuevamente.');
-        sessionExpiredError.status = 401;
-        sessionExpiredError.code = 'SESSION_EXPIRED';
-        throw sessionExpiredError;
       }
 
       const isJson = res.headers.get('content-type')?.includes('application/json');
       const data = isJson ? await res.json() : await res.text();
-      
+
       if (!res.ok) {
         const nestedError = data && typeof data === 'object' && 'error' in data ? data.error : null;
-        const errObj = nestedError && typeof nestedError === 'object' ? nestedError : (typeof data === 'object' ? data : null);
-        
+        const errObj =
+          nestedError && typeof nestedError === 'object'
+            ? nestedError
+            : typeof data === 'object' && data !== null
+              ? data
+              : null;
+
         const message =
           errObj?.message ||
           (typeof nestedError === 'string' ? nestedError : null) ||
-          data?.message ||
-          (typeof data === 'string' ? data : null) ||
+          (typeof data === 'object' && data !== null ? data.message : null) ||
+          (typeof data === 'string' && data ? data : null) ||
           'Error en la petición';
 
         const code =
           errObj?.code ||
-          data?.code ||
+          (typeof data === 'object' && data !== null ? data.code : null) ||
           (typeof nestedError === 'string' ? nestedError : null) ||
           'UNKNOWN';
 
@@ -192,9 +282,15 @@ export class ApiClient {
         error.status = res.status;
         error.code = code;
         error.data = data;
+        const details =
+          errObj?.details ??
+          (typeof data === 'object' && data !== null ? data.details : undefined);
+        if (details !== undefined) {
+          error.details = details;
+        }
         throw error;
       }
-      
+
       return { status: res.status, data };
     } catch (err: any) {
       if (err.status) throw err;
@@ -213,7 +309,7 @@ export class ApiClient {
       this.token = response.data.tokens.accessToken;
       this.refreshToken = response.data.tokens.refreshToken ?? null;
       if (response.data?.user && typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem('resto_user', JSON.stringify(response.data.user));
+        window.localStorage.setItem(USER_KEY, JSON.stringify(response.data.user));
       }
     }
     return response;
@@ -232,18 +328,21 @@ export class ApiClient {
         this.refreshToken = response.data.tokens.refreshToken;
       }
       if (response.data?.user && typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem('resto_user', JSON.stringify(response.data.user));
+        window.localStorage.setItem(USER_KEY, JSON.stringify(response.data.user));
       }
     }
     return response;
   }
 
+  // TODO(U8): team methods live in src/lib/api/team.ts
+
   static clearAuth(): void {
     this.token = null;
     this.refreshToken = null;
     this._refreshPromise = null;
+    this._refreshGeneration = null;
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem('resto_user');
+      window.localStorage.removeItem(USER_KEY);
     }
   }
 }

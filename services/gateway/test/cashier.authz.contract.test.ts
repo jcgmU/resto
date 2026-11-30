@@ -147,5 +147,21 @@ describe('ADR Permisos Perfil Cajero (CASHIER) - Matriz de Autorización', () =>
       expect(res.status).toBe(403);
       expect(res.body.error?.code).toBe('FORBIDDEN');
     });
+
+    test('POST /v1/sessions/:id/move y /v1/sessions/move -> 403 (caja NO mueve mesas)', async () => {
+      const byIdRes = await request(app)
+        .post('/v1/sessions/sess-1/move')
+        .set('Authorization', `Bearer ${cashierToken}`)
+        .send({ toTableId: 'table-2' });
+      expect(byIdRes.status).toBe(403);
+      expect(byIdRes.body.error?.code).toBe('FORBIDDEN');
+
+      const flatRes = await request(app)
+        .post('/v1/sessions/move')
+        .set('Authorization', `Bearer ${cashierToken}`)
+        .send({ sessionId: 'sess-1', toTableId: 'table-2' });
+      expect(flatRes.status).toBe(403);
+      expect(flatRes.body.error?.code).toBe('FORBIDDEN');
+    });
   });
 });

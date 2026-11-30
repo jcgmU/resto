@@ -8,8 +8,12 @@ import {
   OrderStatus,
   computeOrderOverdue,
 } from '@packages/shared-types';
+import {
+  OrderReservationFencePort,
+  ReservationFenceStatus,
+} from '../../application/ports/CartReservationPort';
 
-export class PrismaOrderRepository implements OrderRepository {
+export class PrismaOrderRepository implements OrderRepository, OrderReservationFencePort {
   constructor(private readonly prisma: PrismaClient) {}
 
   private mapToDTO(record: any): OrderDTO {
@@ -73,9 +77,9 @@ export class PrismaOrderRepository implements OrderRepository {
     };
   }
 
-  async save(tenantId: string, order: OrderDTO): Promise<OrderDTO> {
-    return this.prisma.$transaction(async (tx) => {
-      const created = await tx.order.create({
+  async save(tenantId: string, order: OrderDTO, tx?: any): Promise<OrderDTO> {
+    const run = async (client: any) => {
+      const created = await client.order.create({
         data: {
           id: order.id,
           tenantId,
@@ -119,11 +123,17 @@ export class PrismaOrderRepository implements OrderRepository {
       });
 
       return this.mapToDTO(created);
-    });
+    };
+
+    if (tx) {
+      return run(tx);
+    }
+    return this.prisma.$transaction(run);
   }
 
-  async findById(tenantId: string, id: string): Promise<OrderDTO | null> {
-    const record = await this.prisma.order.findFirst({
+  async findById(tenantId: string, id: string, tx?: any): Promise<OrderDTO | null> {
+    const client = tx || this.prisma;
+    const record = await client.order.findFirst({
       where: { tenantId, id },
       include: {
         items: {
@@ -139,7 +149,7 @@ export class PrismaOrderRepository implements OrderRepository {
 
   async listByTenant(
     tenantId: string,
-    filter?: { status?: 'PLACED' | 'CANCELLED'; tableId?: string }
+    filter?: { status?: OrderStatus; tableId?: string }
   ): Promise<OrderDTO[]> {
     const records = await this.prisma.order.findMany({
       where: {
@@ -160,8 +170,9 @@ export class PrismaOrderRepository implements OrderRepository {
     return records.map((r) => this.mapToDTO(r));
   }
 
-  async listBySession(tenantId: string, sessionId: string): Promise<OrderDTO[]> {
-    const records = await this.prisma.order.findMany({
+  async listBySession(tenantId: string, sessionId: string, tx?: any): Promise<OrderDTO[]> {
+    const client = tx || this.prisma;
+    const records = await client.order.findMany({
       where: { tenantId, sessionId },
       include: {
         items: {
@@ -173,22 +184,24 @@ export class PrismaOrderRepository implements OrderRepository {
       orderBy: { createdAt: 'desc' },
     });
 
-    return records.map((r) => this.mapToDTO(r));
+    return records.map((r: any) => this.mapToDTO(r));
   }
 
-  async cancel(tenantId: string, id: string, cancelledAt: Date): Promise<OrderDTO> {
-    return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.order.findFirst({
+  async cancel(tenantId: string, id: string, cancelledAt: Date, tx?: any): Promise<OrderDTO> {
+    const run = async (client: any): Promise<OrderDTO> => {
+      const existing = await client.order.findFirst({
         where: { tenantId, id },
       });
       if (!existing) {
         throw new Error(`Order ${id} not found`);
       }
       const fromStatus = existing.status;
-      const updated = await tx.order.update({
+      const updated = await client.order.update({
         where: { id },
         data: {
           status: 'CANCELLED' as any,
+          ...(existing.kitchenStatus !== null ? { kitchenStatus: 'CANCELLED' as any } : {}),
+          ...(existing.barStatus !== null ? { barStatus: 'CANCELLED' as any } : {}),
           cancelledAt,
         },
         include: {
@@ -200,7 +213,7 @@ export class PrismaOrderRepository implements OrderRepository {
         },
       });
 
-      await tx.orderStatusEvent.create({
+      await client.orderStatusEvent.create({
         data: {
           orderId: id,
           fromStatus,
@@ -210,20 +223,26 @@ export class PrismaOrderRepository implements OrderRepository {
       });
 
       return this.mapToDTO(updated);
-    });
+    };
+
+    if (tx) {
+      return run(tx);
+    }
+    return this.prisma.$transaction(run);
   }
 
   async cancelForCheckout(
     tenantId: string,
     orderIds: string[],
-    at: Date
+    at: Date,
+    tx?: any
   ): Promise<OrderDTO[]> {
     if (orderIds.length === 0) {
       return [];
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const existingOrders = await tx.order.findMany({
+    const run = async (client: any): Promise<OrderDTO[]> => {
+      const existingOrders = await client.order.findMany({
         where: { tenantId, id: { in: orderIds } },
         include: {
           items: {
@@ -238,7 +257,7 @@ export class PrismaOrderRepository implements OrderRepository {
 
       for (const order of existingOrders) {
         const fromStatus = order.status;
-        const updated = await tx.order.update({
+        const updated = await client.order.update({
           where: { id: order.id },
           data: {
             status: 'CANCELLED',
@@ -256,7 +275,7 @@ export class PrismaOrderRepository implements OrderRepository {
           },
         });
 
-        await tx.orderStatusEvent.create({
+        await client.orderStatusEvent.create({
           data: {
             orderId: order.id,
             fromStatus,
@@ -270,7 +289,12 @@ export class PrismaOrderRepository implements OrderRepository {
       }
 
       return updatedOrders.map((r) => this.mapToDTO(r));
-    });
+    };
+
+    if (tx) {
+      return run(tx);
+    }
+    return this.prisma.$transaction(run);
   }
 
   async updateStatus(
@@ -367,5 +391,76 @@ export class PrismaOrderRepository implements OrderRepository {
       occurredAt: r.occurredAt.toISOString(),
       reason: r.reason ?? undefined,
     }));
+  }
+
+  async claimReservationFence(
+    tenantId: string,
+    sessionId: string,
+    operationId: string,
+    orderId: string,
+    tx?: any
+  ): Promise<ReservationFenceStatus> {
+    const client = tx || this.prisma;
+
+    await client.$executeRawUnsafe(
+      `INSERT INTO "cart_reservation_fences" ("operation_id", "tenant_id", "session_id", "order_id", "status")
+       VALUES ($1, $2, $3, $4, 'COMMITTED')
+       ON CONFLICT ("operation_id") DO NOTHING`,
+      operationId,
+      tenantId,
+      sessionId,
+      orderId
+    );
+
+    const rows: any[] = await client.$queryRawUnsafe(
+      `SELECT "status" FROM "cart_reservation_fences"
+       WHERE "operation_id" = $1 AND "tenant_id" = $2 AND "session_id" = $3`,
+      operationId,
+      tenantId,
+      sessionId
+    );
+
+    if (rows.length > 0 && rows[0].status === 'ABORTED') {
+      return 'ABORTED';
+    }
+    return 'COMMITTED';
+  }
+
+  async abortReservationFence(
+    tenantId: string,
+    sessionId: string,
+    operationId: string,
+    orderId: string,
+    tx?: any
+  ): Promise<ReservationFenceStatus> {
+    const client = tx || this.prisma;
+
+    const existing = await this.findById(tenantId, orderId, client);
+    if (existing) {
+      return 'COMMITTED';
+    }
+
+    await client.$executeRawUnsafe(
+      `INSERT INTO "cart_reservation_fences" ("operation_id", "tenant_id", "session_id", "order_id", "status")
+       VALUES ($1, $2, $3, $4, 'ABORTED')
+       ON CONFLICT ("operation_id") DO NOTHING`,
+      operationId,
+      tenantId,
+      sessionId,
+      orderId
+    );
+
+    const rows: any[] = await client.$queryRawUnsafe(
+      `SELECT "status" FROM "cart_reservation_fences"
+       WHERE "operation_id" = $1 AND "tenant_id" = $2 AND "session_id" = $3`,
+      operationId,
+      tenantId,
+      sessionId
+    );
+
+    if (rows.length > 0 && rows[0].status === 'COMMITTED') {
+      return 'COMMITTED';
+    }
+    return 'ABORTED';
   }
 }

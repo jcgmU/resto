@@ -6,14 +6,51 @@ import {
   CreateZoneRequest,
   UpdateZoneRequest,
 } from '@packages/shared-types';
+import {
+  createTablesBatch,
+  updateTablesBatch,
+  deleteTablesBatch,
+  deriveTableLifecycle,
+  type CreateTablesBatchInput,
+  type TableUpdatePatch,
+  type DeleteTablesBatchResult,
+  type DeleteBatchFailedItem,
+} from '../tablesApi';
+
+export {
+  createTablesBatch,
+  updateTablesBatch,
+  deleteTablesBatch,
+  type CreateTablesBatchInput,
+  type TableUpdatePatch,
+  type DeleteTablesBatchResult,
+  type DeleteBatchFailedItem,
+};
+
+function normalizeTableDto(t: any): TableDTO {
+  const lifecycle = deriveTableLifecycle(t?.status, t?.lifecycle);
+  return {
+    ...t,
+    tableId: t.tableId || t.id,
+    lifecycle,
+    capacity: t.capacity ?? 4,
+  };
+}
 
 export async function fetchTables(): Promise<TableDTO[]> {
   const res = await ApiClient.request('/v1/tables');
   const payload = res?.data ?? res;
-  if (Array.isArray(payload)) return payload;
-  if (payload && Array.isArray(payload.tables)) return payload.tables;
-  if (payload && Array.isArray(payload.data)) return payload.data;
-  return [];
+  const rawList = Array.isArray(payload)
+    ? payload
+    : payload && Array.isArray(payload.tables)
+    ? payload.tables
+    : payload && Array.isArray(payload.data)
+    ? payload.data
+    : [];
+
+  return rawList
+    .map(normalizeTableDto)
+    .filter((t: TableDTO) => t.lifecycle !== 'deleted' && t.status !== 'deleted');
 }
 
 export async function createTable(data: {
@@ -26,7 +63,7 @@ export async function createTable(data: {
     method: 'POST',
     body: JSON.stringify(data),
   });
-  return res?.data ?? res;
+  return normalizeTableDto(res?.data ?? res);
 }
 
 export async function updateTable(
@@ -38,15 +75,15 @@ export async function updateTable(
     status?: TableStatus;
   }
 ): Promise<TableDTO> {
-  const res = await ApiClient.request(`/v1/tables/${tableId}`, {
+  const res = await ApiClient.request(`/v1/tables/${encodeURIComponent(tableId)}`, {
     method: 'PATCH',
     body: JSON.stringify(data),
   });
-  return res?.data ?? res;
+  return normalizeTableDto(res?.data ?? res);
 }
 
 export async function deleteTable(tableId: string): Promise<any> {
-  const res = await ApiClient.request(`/v1/tables/${tableId}`, {
+  const res = await ApiClient.request(`/v1/tables/${encodeURIComponent(tableId)}`, {
     method: 'DELETE',
   });
   return res?.data ?? res;
@@ -78,7 +115,7 @@ export async function createZone(data: CreateZoneRequest): Promise<ZoneDTO> {
 }
 
 export async function updateZone(zoneId: string, data: UpdateZoneRequest): Promise<ZoneDTO> {
-  const res = await ApiClient.request(`/v1/zones/${zoneId}`, {
+  const res = await ApiClient.request(`/v1/zones/${encodeURIComponent(zoneId)}`, {
     method: 'PATCH',
     body: JSON.stringify(data),
   });
@@ -86,19 +123,23 @@ export async function updateZone(zoneId: string, data: UpdateZoneRequest): Promi
 }
 
 export async function deleteZone(zoneId: string): Promise<any> {
-  const res = await ApiClient.request(`/v1/zones/${zoneId}`, {
+  const res = await ApiClient.request(`/v1/zones/${encodeURIComponent(zoneId)}`, {
     method: 'DELETE',
   });
   return res?.data ?? res;
 }
 
-export async function fetchTableQr(tableId: string): Promise<{ url: string; pngDataUrl: string }> {
-  const res = await ApiClient.request(`/v1/tables/${tableId}/qr`);
+export async function fetchTableQr(
+  tableId: string
+): Promise<{ url: string; pngDataUrl: string }> {
+  const res = await ApiClient.request(`/v1/tables/${encodeURIComponent(tableId)}/qr`);
   return res?.data ?? res;
 }
 
-export async function rotateTableQr(tableId: string): Promise<{ url: string; pngDataUrl: string }> {
-  const res = await ApiClient.request(`/v1/tables/${tableId}/qr/rotate`, {
+export async function rotateTableQr(
+  tableId: string
+): Promise<{ url: string; pngDataUrl: string }> {
+  const res = await ApiClient.request(`/v1/tables/${encodeURIComponent(tableId)}/qr/rotate`, {
     method: 'POST',
   });
   return res?.data ?? res;

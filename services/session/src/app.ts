@@ -6,6 +6,11 @@ import { createZonesRouter } from './interfaces/http/zones.routes';
 import { createReservationsRouter } from './interfaces/http/reservations.routes';
 import {
   CreateTableUseCaseImpl,
+  CreateTablesBatchUseCaseImpl,
+  UpdateTablesBatchUseCaseImpl,
+  UpdateSingleTableUseCaseImpl,
+  DeleteTablesBatchUseCaseImpl,
+  DeleteSingleTableUseCaseImpl,
   GenerateTableQrUseCaseImpl,
   RotateTableQrKeyUseCaseImpl,
 } from './application/TableUseCases';
@@ -101,15 +106,29 @@ export function createSessionApp(deps?: SessionAppDeps): express.Application {
 
   app.use(internalAuthMiddleware);
 
-  const tableRepo = deps?.tableRepo || (redis ? new RedisTableRepository(redis) : new InMemoryTableRepository());
-  const sessionRepo = deps?.sessionRepo || (redis ? new RedisTableSessionRepository(redis) : new InMemoryTableSessionRepository());
-  const zoneRepo = deps?.zoneRepo || (redis ? new RedisZoneRepository(redis) : new InMemoryZoneRepository());
-  const reservationRepo = deps?.reservationRepo || (redis ? new RedisReservationRepository(redis) : new InMemoryReservationRepository());
+  const tableRepo: TableRepository =
+    deps?.tableRepo || (redis ? new RedisTableRepository(redis) : new InMemoryTableRepository());
+  const sessionRepo: TableSessionRepository =
+    deps?.sessionRepo || (redis ? new RedisTableSessionRepository(redis) : new InMemoryTableSessionRepository());
+  const zoneRepo: ZoneRepository =
+    deps?.zoneRepo || (redis ? new RedisZoneRepository(redis) : new InMemoryZoneRepository());
+  const reservationRepo: ReservationRepository =
+    deps?.reservationRepo || (redis ? new RedisReservationRepository(redis) : new InMemoryReservationRepository());
+
+  if (tableRepo instanceof InMemoryTableRepository) {
+    tableRepo.setSessionRepository(sessionRepo);
+    tableRepo.setReservationRepository(reservationRepo);
+  }
 
   const tokenIssuer = new JwtGuestTokenIssuer(config.JWT_SECRET);
   const qrGenerator = new QrcodeGeneratorAdapter();
 
   const createTableUseCase = new CreateTableUseCaseImpl(tableRepo, zoneRepo);
+  const createTablesBatchUseCase = new CreateTablesBatchUseCaseImpl(tableRepo, zoneRepo);
+  const updateTablesBatchUseCase = new UpdateTablesBatchUseCaseImpl(tableRepo, zoneRepo);
+  const updateSingleTableUseCase = new UpdateSingleTableUseCaseImpl(tableRepo, zoneRepo);
+  const deleteTablesBatchUseCase = new DeleteTablesBatchUseCaseImpl(tableRepo);
+  const deleteSingleTableUseCase = new DeleteSingleTableUseCaseImpl(tableRepo);
   const generateTableQrUseCase = new GenerateTableQrUseCaseImpl(
     tableRepo,
     qrGenerator,
@@ -185,6 +204,11 @@ export function createSessionApp(deps?: SessionAppDeps): express.Application {
     createTablesRouter({
       tableRepo,
       createTableUseCase,
+      createTablesBatchUseCase,
+      updateTablesBatchUseCase,
+      updateSingleTableUseCase,
+      deleteTablesBatchUseCase,
+      deleteSingleTableUseCase,
       generateTableQrUseCase,
       rotateTableQrKeyUseCase,
       sessionRepo,

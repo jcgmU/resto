@@ -139,7 +139,8 @@ export interface BillSummaryCardProps {
   onRetry?: () => void;
   pendingOrders?: PendingOrderSummaryDTO[];
   canOverridePendingOrders?: boolean;
-  onOverridePendingOrders?: () => void;
+  onOverridePendingOrders?: () => void | Promise<void>;
+  isSubmitting?: boolean;
 }
 
 const PENDING_STATUS_LABELS: Record<string, string> = {
@@ -163,10 +164,28 @@ export function BillSummaryCard({
   pendingOrders = [],
   canOverridePendingOrders = false,
   onOverridePendingOrders,
+  isSubmitting = false,
 }: BillSummaryCardProps) {
   const [isOverrideConfirmOpen, setIsOverrideConfirmOpen] = useState(false);
+  const isOverrideSubmittingRef = React.useRef(false);
+
+  React.useEffect(() => {
+    setIsOverrideConfirmOpen(false);
+  }, [bill.sessionId]);
+
   const activeOrders = (bill.orders || []).filter((o) => o.status !== 'CANCELLED');
   const isOrdersNotDelivered = error === 'ORDERS_NOT_DELIVERED' || pendingOrders.length > 0;
+
+  const handleOverrideApprove = async () => {
+    if (isOverrideSubmittingRef.current || isSubmitting) return;
+    isOverrideSubmittingRef.current = true;
+    setIsOverrideConfirmOpen(false);
+    try {
+      await onOverridePendingOrders?.();
+    } finally {
+      isOverrideSubmittingRef.current = false;
+    }
+  };
 
   return (
     <BentoCard
@@ -328,7 +347,11 @@ export function BillSummaryCard({
                 <button
                   type="button"
                   data-testid="override-pending-orders-btn"
-                  onClick={() => setIsOverrideConfirmOpen(true)}
+                  disabled={isSubmitting}
+                  aria-busy={isSubmitting ? 'true' : undefined}
+                  onClick={() => {
+                    if (!isSubmitting) setIsOverrideConfirmOpen(true);
+                  }}
                   style={{
                     minHeight: '44px',
                     padding: '0 16px',
@@ -336,7 +359,7 @@ export function BillSummaryCard({
                     backgroundColor: 'var(--bento-card-bg-solid)',
                     color: 'var(--bento-status-occupied-text)',
                     border: '1px solid var(--bento-status-occupied-text)',
-                    cursor: 'pointer',
+                    cursor: isSubmitting ? 'not-allowed' : 'pointer',
                     fontFamily: 'var(--bento-font-body)',
                     fontWeight: 600,
                   }}
@@ -362,7 +385,7 @@ export function BillSummaryCard({
 
       {isOrdersNotDelivered && canOverridePendingOrders && onOverridePendingOrders && (
         <ModalConfirm
-          open={isOverrideConfirmOpen}
+          open={isOverrideConfirmOpen && !isSubmitting}
           title="Cobrar igual y cerrar pedidos"
           current={{ label: 'Pedidos pendientes', value: String(pendingOrders.length) }}
           proposed={{ label: 'Total a cobrar', value: formatCOP(bill.total) }}
@@ -377,10 +400,7 @@ export function BillSummaryCard({
           ]}
           approveLabel="Confirmar cobro"
           rejectLabel="Cancelar"
-          onApprove={() => {
-            setIsOverrideConfirmOpen(false);
-            onOverridePendingOrders();
-          }}
+          onApprove={handleOverrideApprove}
           onReject={() => setIsOverrideConfirmOpen(false)}
           onClose={() => setIsOverrideConfirmOpen(false)}
         />
@@ -500,7 +520,9 @@ export interface ConfirmPaymentButtonProps {
   disabled?: boolean;
   total?: number;
   method?: PaymentMethod | null;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
+  loading?: boolean;
+  sessionId?: string;
 }
 
 export function ConfirmPaymentButton({
@@ -508,37 +530,75 @@ export function ConfirmPaymentButton({
   total = 0,
   method = null,
   onConfirm,
+  loading = false,
+  sessionId,
 }: ConfirmPaymentButtonProps) {
   const [isConfirming, setIsConfirming] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = React.useRef(false);
+  const isMountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  React.useEffect(() => {
+    setIsConfirming(false);
+  }, [sessionId]);
+
+  const isPending = loading || isSubmitting;
+  const isButtonDisabled = disabled || isPending;
+
+  const handleApprove = async () => {
+    if (isSubmittingRef.current || isPending) return;
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setIsConfirming(false);
+    try {
+      await onConfirm();
+    } finally {
+      isSubmittingRef.current = false;
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
+    }
+  };
 
   return (
     <>
       <button
         type="button"
-        disabled={disabled}
-        onClick={() => setIsConfirming(true)}
+        disabled={isButtonDisabled}
+        aria-busy={isPending ? 'true' : undefined}
+        data-pending={isPending ? 'true' : undefined}
+        onClick={() => {
+          if (!isButtonDisabled) setIsConfirming(true);
+        }}
         style={{
           minHeight: '44px',
           minWidth: '44px',
           padding: '0 20px',
           borderRadius: 'var(--bento-pill-radius)',
-          background: disabled
+          background: isButtonDisabled
             ? 'var(--bento-border)'
             : 'var(--bento-primary)',
-          color: disabled
+          color: isButtonDisabled
             ? 'var(--bento-text-muted)'
             : 'var(--bento-card-bg-solid)',
           border: 'none',
           fontFamily: 'var(--bento-font-body)',
           fontWeight: 600,
-          cursor: disabled ? 'not-allowed' : 'pointer',
+          cursor: isButtonDisabled ? 'not-allowed' : 'pointer',
         }}
       >
-        Registrar cobro
+        {isPending ? 'Procesando...' : 'Registrar cobro'}
       </button>
 
       <ModalConfirm
-        open={isConfirming}
+        open={isConfirming && !isPending}
         title="Confirmar cobro"
         current={{ label: 'Cuenta actual', value: formatCOP(total) }}
         proposed={{ label: 'Total a cobrar', value: formatCOP(total) }}
@@ -547,10 +607,7 @@ export function ConfirmPaymentButton({
         ]}
         approveLabel="Confirmar cobro"
         rejectLabel="Cancelar"
-        onApprove={() => {
-          setIsConfirming(false);
-          onConfirm();
-        }}
+        onApprove={handleApprove}
         onReject={() => setIsConfirming(false)}
         onClose={() => setIsConfirming(false)}
       />

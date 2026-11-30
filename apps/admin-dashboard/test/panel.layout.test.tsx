@@ -19,18 +19,27 @@ jest.mock('next/navigation', () => ({
 
 const appDir = path.join(__dirname, '..', 'src', 'app');
 
-describe('U4: layout (panel) con SidebarRail + PageHeader (Línea Suite)', () => {
+function makeJwt(role?: string): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payloadObj: Record<string, any> = { userId: 'u1', tenantId: 't1' };
+  if (role !== undefined) {
+    payloadObj.role = role;
+  }
+  const payload = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+  return `${header}.${payload}.signature`;
+}
+
+describe('U7: layout (panel) con SidebarRail + PageHeader (Línea Suite) y matriz de roles', () => {
   beforeEach(() => {
     localStorage.clear();
-    ApiClient.token = null;
-    ApiClient.refreshToken = null;
+    ApiClient.clearAuth();
     mockPush.mockClear();
     mockReplace.mockClear();
     mockPathname = '/kds';
   });
 
-  test('con token muestra la navegación con los destinos Suite (N19) y el contenido', async () => {
-    ApiClient.token = 'tok';
+  test('con token ADMIN muestra la navegación con los 6 destinos Suite (sin /pagos) y el contenido', async () => {
+    ApiClient.token = makeJwt('ADMIN');
     render(
       <PanelLayout>
         <div>Contenido KDS</div>
@@ -43,20 +52,23 @@ describe('U4: layout (panel) con SidebarRail + PageHeader (Línea Suite)', () =>
       'Monitor de Cocina': '/kds',
       'Terminal de Meseros': '/meseros',
       'Gestión del Menú': '/menu',
-      'Checkout': '/checkout',
-      'Ajustes': '/ajustes',
+      Checkout: '/checkout',
+      Ajustes: '/ajustes',
     };
     for (const [label, href] of Object.entries(expected)) {
       const link = nav.querySelector(`a[href="${href}"]`);
       expect(link).not.toBeNull();
       expect(link).toHaveTextContent(label);
     }
-    // Verifica también la presencia del rail flotante oscuro
-    expect(screen.getByRole('navigation', { name: /Navegación principal/i })).toBeInTheDocument();
+    expect(nav.querySelector('a[href="/pagos"]')).toBeNull();
+    // Verifica también la presencia del rail flotante oscuro sin /pagos (Q8)
+    const rail = screen.getByRole('navigation', { name: /Navegación principal/i });
+    expect(rail).toBeInTheDocument();
+    expect(rail.querySelector('a[href="/pagos"]')).toBeNull();
   });
 
   test('marca activo el destino de la ruta actual y usa PageHeader con su título', async () => {
-    ApiClient.token = 'tok';
+    ApiClient.token = makeJwt('ADMIN');
     mockPathname = '/checkout';
     render(
       <PanelLayout>
@@ -64,13 +76,15 @@ describe('U4: layout (panel) con SidebarRail + PageHeader (Línea Suite)', () =>
       </PanelLayout>,
     );
     await screen.findByText('x');
-    const active = screen.getByRole('navigation', { name: /Módulos del panel/i }).querySelector('a[aria-current="page"]');
+    const active = screen
+      .getByRole('navigation', { name: /Módulos del panel/i })
+      .querySelector('a[aria-current="page"]');
     expect(active).toHaveAttribute('href', '/checkout');
     expect(screen.getByRole('banner')).toHaveTextContent('Checkout');
   });
 
   test('sin datos reales de pedidos activos no se renderiza ningún badge', async () => {
-    ApiClient.token = 'tok';
+    ApiClient.token = makeJwt('ADMIN');
     const { container } = render(
       <PanelLayout>
         <div>x</div>
@@ -92,7 +106,7 @@ describe('U4: layout (panel) con SidebarRail + PageHeader (Línea Suite)', () =>
   });
 
   test('renderiza los 3 puntos pastel de ventana y el modo de operación', async () => {
-    ApiClient.token = 'tok';
+    ApiClient.token = makeJwt('ADMIN');
     render(
       <PanelLayout>
         <div>Contenido</div>
@@ -118,7 +132,7 @@ describe('U4: layout (panel) con SidebarRail + PageHeader (Línea Suite)', () =>
   });
 
   test('H2: contenedor de contenido consistente en PanelShell (100% para KDS, 1200px para otras)', async () => {
-    ApiClient.token = 'tok';
+    ApiClient.token = makeJwt('ADMIN');
     mockPathname = '/kds';
     const { container, rerender } = render(
       <PanelLayout>
@@ -140,7 +154,7 @@ describe('U4: layout (panel) con SidebarRail + PageHeader (Línea Suite)', () =>
   });
 
   test('U20: los 6 iconos del panel lateral interior tienen fill="none" y stroke="currentColor"', async () => {
-    ApiClient.token = 'tok';
+    ApiClient.token = makeJwt('ADMIN');
     render(
       <PanelLayout>
         <div>Contenido Dashboard</div>
@@ -161,7 +175,7 @@ describe('U4: layout (panel) con SidebarRail + PageHeader (Línea Suite)', () =>
   });
 
   test('U9: media query en PanelShell oculta el panel lateral interior a <=1024px para liberar el ancho principal (H5 adapt)', async () => {
-    ApiClient.token = 'tok';
+    ApiClient.token = makeJwt('ADMIN');
     const { container } = render(
       <PanelLayout>
         <div>Contenido Dashboard</div>
@@ -177,10 +191,8 @@ describe('U4: layout (panel) con SidebarRail + PageHeader (Línea Suite)', () =>
   });
 
   test('U3: botón "Cerrar sesión" en PanelShell borra resto_access_token, resto_user y resto_refresh_token de localStorage y navega a /login', async () => {
-    ApiClient.token = 'tok-access';
+    ApiClient.token = makeJwt('ADMIN');
     ApiClient.refreshToken = 'tok-refresh';
-    localStorage.setItem('resto_access_token', 'tok-access');
-    localStorage.setItem('resto_refresh_token', 'tok-refresh');
     localStorage.setItem(
       'resto_user',
       JSON.stringify({ id: 'u-1', email: 'admin@resto.com', displayName: 'Admin Demo', role: 'ADMIN' }),
@@ -207,152 +219,193 @@ describe('U4: layout (panel) con SidebarRail + PageHeader (Línea Suite)', () =>
     expect(mockReplace).toHaveBeenCalledWith('/login');
   });
 
-  test('U3: usuario con rol STAFF aterriza en /kds al iniciar sesión y al entrar a /menu en PanelShell', async () => {
+  describe('Matriz de redirecciones post-login por rol', () => {
     const originalFetch = global.fetch;
-    global.fetch = jest.fn(async () => ({
-      ok: true,
-      status: 200,
-      headers: { get: () => 'application/json' },
-      json: async () => ({
-        user: { id: 'u-staff', email: 'staff@resto.com', displayName: 'Cocina Staff', role: 'STAFF' },
-        tokens: { accessToken: 'staff-access-tok', refreshToken: 'staff-refresh-tok' },
-      }),
-    })) as any;
 
-    try {
-      const { unmount } = render(<LoginPage />);
-      fireEvent.change(screen.getByLabelText(/Usuario o Correo/i), { target: { value: 'staff@resto.com' } });
-      fireEvent.change(screen.getByLabelText(/Contraseña/i), { target: { value: 'Staff123!' } });
+    afterEach(() => {
+      global.fetch = originalFetch;
+    });
+
+    test.each([
+      { role: 'ADMIN', expectedPath: '/menu' },
+      { role: 'MANAGER', expectedPath: '/menu' },
+      { role: 'STAFF', expectedPath: '/kds' },
+      { role: 'WAITER', expectedPath: '/terminal-mesero' },
+      { role: 'CASHIER', expectedPath: '/terminal-caja' },
+      { role: 'MONITOR', expectedPath: '/monitor' },
+    ])('rol $role aterriza en $expectedPath tras login exitoso', async ({ role, expectedPath }) => {
+      global.fetch = jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          user: { id: `u-${role}`, email: `${role.toLowerCase()}@resto.com`, displayName: role, role },
+          tokens: { accessToken: makeJwt(role), refreshToken: 'refresh-tok' },
+        }),
+      })) as any;
+
+      render(<LoginPage />);
+      fireEvent.change(screen.getByLabelText(/Usuario o Correo/i), {
+        target: { value: `${role.toLowerCase()}@resto.com` },
+      });
+      fireEvent.change(screen.getByLabelText(/Contraseña/i), { target: { value: 'Secret123!' } });
       fireEvent.click(screen.getByRole('button', { name: /Iniciar Sesión/i }));
 
       await waitFor(() => {
-        expect(mockPush).toHaveBeenCalledWith('/kds');
+        expect(mockPush).toHaveBeenCalledWith(expectedPath);
       });
-      unmount();
+    });
 
-      // Si STAFF intenta abrir /menu en PanelShell, redirige a /kds
-      mockPathname = '/menu';
+    test('rol CUSTOMER tras login limpia auth y muestra error sin navegar al panel', async () => {
+      global.fetch = jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          user: { id: 'u-cust', email: 'cliente@resto.com', displayName: 'Cliente', role: 'CUSTOMER' },
+          tokens: { accessToken: makeJwt('CUSTOMER'), refreshToken: 'refresh-tok' },
+        }),
+      })) as any;
+
+      render(<LoginPage />);
+      fireEvent.change(screen.getByLabelText(/Usuario o Correo/i), {
+        target: { value: 'cliente@resto.com' },
+      });
+      fireEvent.change(screen.getByLabelText(/Contraseña/i), { target: { value: 'Secret123!' } });
+      fireEvent.click(screen.getByRole('button', { name: /Iniciar Sesión/i }));
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(/no tiene permisos/i);
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(ApiClient.token).toBeNull();
+    });
+  });
+
+  describe('Matriz de navegación y control de acceso en PanelShell', () => {
+    test('ADMIN y MANAGER ven los 6 ítems (sin /pagos) y pueden abrir /pagos directamente', async () => {
+      for (const role of ['ADMIN', 'MANAGER'] as const) {
+        mockReplace.mockClear();
+        ApiClient.token = makeJwt(role);
+        mockPathname = '/pagos';
+
+        const { unmount } = render(
+          <PanelLayout>
+            <div>Contenido Pagos {role}</div>
+          </PanelLayout>,
+        );
+
+        expect(await screen.findByText(`Contenido Pagos ${role}`)).toBeInTheDocument();
+        expect(mockReplace).not.toHaveBeenCalled();
+        expect(screen.getByRole('banner')).toHaveTextContent('Pagos');
+
+        const innerNav = screen.getByRole('navigation', { name: /Módulos del panel/i });
+        const railNav = screen.getByRole('navigation', { name: /Navegación principal/i });
+        for (const href of ['/dashboard', '/kds', '/meseros', '/menu', '/checkout', '/ajustes']) {
+          expect(innerNav.querySelector(`a[href="${href}"]`)).not.toBeNull();
+          expect(railNav.querySelector(`a[href="${href}"]`)).not.toBeNull();
+        }
+        expect(innerNav.querySelector('a[href="/pagos"]')).toBeNull();
+        expect(railNav.querySelector('a[href="/pagos"]')).toBeNull();
+        unmount();
+      }
+    });
+
+    test('STAFF ve Resumen y Mesas, KDS, Meseros, Checkout y Ajustes (5 ítems), y NO ve Gestión del Menú ni Pagos', async () => {
+      ApiClient.token = makeJwt('STAFF');
+      mockPathname = '/kds';
+
       render(
         <PanelLayout>
-          <div>Gestión Menú Restringida</div>
+          <div>Vista STAFF</div>
         </PanelLayout>,
       );
+      expect(await screen.findByText('Vista STAFF')).toBeInTheDocument();
 
-      await waitFor(() => {
-        expect(mockReplace).toHaveBeenCalledWith('/kds');
-      });
-    } finally {
-      global.fetch = originalFetch;
-    }
-  });
+      const innerNav = screen.getByRole('navigation', { name: /Módulos del panel/i });
+      const railNav = screen.getByRole('navigation', { name: /Navegación principal/i });
 
-  test('U7: STAFF puede abrir /checkout y /dashboard sin redirigir a /kds, y solo /menu y /ajustes redirigen a /kds', async () => {
-    ApiClient.token = 'staff-tok';
-    localStorage.setItem(
-      'resto_user',
-      JSON.stringify({ id: 'u-staff', email: 'staff@resto.com', displayName: 'Cocina Staff', role: 'STAFF' }),
-    );
+      expect(innerNav).toHaveTextContent('Resumen y Mesas');
+      expect(innerNav).toHaveTextContent('Monitor de Cocina');
+      expect(innerNav).toHaveTextContent('Terminal de Meseros');
+      expect(innerNav).toHaveTextContent('Checkout');
+      expect(innerNav).toHaveTextContent('Ajustes');
+      expect(innerNav).not.toHaveTextContent('Gestión del Menú');
 
-    mockPathname = '/checkout';
-    const { unmount: unmountCheckout } = render(
-      <PanelLayout>
-        <div>Contenido Checkout STAFF</div>
-      </PanelLayout>,
-    );
-    expect(await screen.findByText('Contenido Checkout STAFF')).toBeInTheDocument();
-    expect(mockReplace).not.toHaveBeenCalledWith('/kds');
-    unmountCheckout();
-
-    mockReplace.mockClear();
-    mockPathname = '/dashboard';
-    const { unmount: unmountDashboard } = render(
-      <PanelLayout>
-        <div>Contenido Dashboard STAFF</div>
-      </PanelLayout>,
-    );
-    expect(await screen.findByText('Contenido Dashboard STAFF')).toBeInTheDocument();
-    expect(mockReplace).not.toHaveBeenCalledWith('/kds');
-    unmountDashboard();
-
-    mockReplace.mockClear();
-    mockPathname = '/menu';
-    const { unmount: unmountMenu } = render(
-      <PanelLayout>
-        <div>Contenido Menu Restringido</div>
-      </PanelLayout>,
-    );
-    await waitFor(() => {
-      expect(mockReplace).toHaveBeenCalledWith('/kds');
+      for (const href of ['/dashboard', '/kds', '/meseros', '/checkout', '/ajustes']) {
+        expect(innerNav.querySelector(`a[href="${href}"]`)).not.toBeNull();
+        expect(railNav.querySelector(`a[href="${href}"]`)).not.toBeNull();
+      }
+      expect(innerNav.querySelector('a[href="/menu"]')).toBeNull();
+      expect(railNav.querySelector('a[href="/menu"]')).toBeNull();
+      expect(innerNav.querySelector('a[href="/pagos"]')).toBeNull();
+      expect(railNav.querySelector('a[href="/pagos"]')).toBeNull();
     });
-    expect(screen.queryByText('Contenido Menu Restringido')).not.toBeInTheDocument();
-    unmountMenu();
 
-    mockReplace.mockClear();
-    mockPathname = '/ajustes';
-    const { unmount: unmountAjustes } = render(
-      <PanelLayout>
-        <div>Contenido Ajustes Restringido</div>
-      </PanelLayout>,
-    );
-    await waitFor(() => {
-      expect(mockReplace).toHaveBeenCalledWith('/kds');
+    test('STAFF puede abrir /dashboard, /mesas, /kds, /meseros, /checkout y /ajustes sin redirigir a /kds', async () => {
+      ApiClient.token = makeJwt('STAFF');
+
+      for (const route of ['/dashboard', '/mesas', '/kds', '/meseros', '/checkout', '/ajustes']) {
+        mockReplace.mockClear();
+        mockPathname = route;
+
+        const { unmount } = render(
+          <PanelLayout>
+            <div>Contenido STAFF {route}</div>
+          </PanelLayout>,
+        );
+
+        expect(await screen.findByText(`Contenido STAFF ${route}`)).toBeInTheDocument();
+        expect(mockReplace).not.toHaveBeenCalled();
+        unmount();
+      }
     });
-    expect(screen.queryByText('Contenido Ajustes Restringido')).not.toBeInTheDocument();
-    unmountAjustes();
-  });
 
-  test('U7: el NAV de STAFF oculta "Gestión del Menú" y "Ajustes" en panel lateral y rail, mientras ADMIN sigue viendo los 6 ítems', async () => {
-    ApiClient.token = 'staff-tok';
-    localStorage.setItem(
-      'resto_user',
-      JSON.stringify({ id: 'u-staff', email: 'staff@resto.com', displayName: 'Cocina Staff', role: 'STAFF' }),
-    );
-    mockPathname = '/kds';
+    test('STAFF en rutas prohibidas (/menu y /pagos) redirige a /kds sin mostrar contenido ni "Sin permiso"', async () => {
+      ApiClient.token = makeJwt('STAFF');
 
-    const { unmount } = render(
-      <PanelLayout>
-        <div>Vista STAFF</div>
-      </PanelLayout>,
-    );
-    expect(await screen.findByText('Vista STAFF')).toBeInTheDocument();
+      for (const forbidden of ['/menu', '/pagos']) {
+        mockReplace.mockClear();
+        mockPathname = forbidden;
 
-    const innerNav = screen.getByRole('navigation', { name: /Módulos del panel/i });
-    const railNav = screen.getByRole('navigation', { name: /Navegación principal/i });
+        const { unmount } = render(
+          <PanelLayout>
+            <div>Prohibido {forbidden}</div>
+          </PanelLayout>,
+        );
 
-    expect(innerNav).toHaveTextContent('Resumen y Mesas');
-    expect(innerNav).toHaveTextContent('Monitor de Cocina');
-    expect(innerNav).toHaveTextContent('Terminal de Meseros');
-    expect(innerNav).toHaveTextContent('Checkout');
-    expect(innerNav).not.toHaveTextContent('Gestión del Menú');
-    expect(innerNav).not.toHaveTextContent('Ajustes');
-    expect(innerNav.querySelector('a[href="/menu"]')).toBeNull();
-    expect(innerNav.querySelector('a[href="/ajustes"]')).toBeNull();
-    expect(railNav.querySelector('a[href="/menu"]')).toBeNull();
-    expect(railNav.querySelector('a[href="/ajustes"]')).toBeNull();
-    unmount();
+        await waitFor(() => {
+          expect(mockReplace).toHaveBeenCalledWith('/kds');
+        });
+        expect(screen.queryByText(`Prohibido ${forbidden}`)).not.toBeInTheDocument();
+        expect(screen.queryByText('Sin permiso')).not.toBeInTheDocument();
+        unmount();
+      }
+    });
 
-    localStorage.setItem(
-      'resto_user',
-      JSON.stringify({ id: 'u-admin', email: 'admin@resto.com', displayName: 'Admin Demo', role: 'ADMIN' }),
-    );
-    render(
-      <PanelLayout>
-        <div>Vista ADMIN</div>
-      </PanelLayout>,
-    );
-    expect(await screen.findByText('Vista ADMIN')).toBeInTheDocument();
+    test.each([
+      { role: 'WAITER', target: '/terminal-mesero' },
+      { role: 'CASHIER', target: '/terminal-caja' },
+      { role: 'MONITOR', target: '/monitor' },
+      { role: 'CUSTOMER', target: '/login' },
+    ])('rol $role al intentar entrar a /pagos o /dashboard en PanelShell redirige a $target', async ({ role, target }) => {
+      ApiClient.token = makeJwt(role);
 
-    const adminInnerNav = screen.getByRole('navigation', { name: /Módulos del panel/i });
-    for (const label of [
-      'Resumen y Mesas',
-      'Monitor de Cocina',
-      'Terminal de Meseros',
-      'Gestión del Menú',
-      'Checkout',
-      'Ajustes',
-    ]) {
-      expect(adminInnerNav).toHaveTextContent(label);
-    }
+      for (const route of ['/dashboard', '/pagos']) {
+        mockReplace.mockClear();
+        mockPathname = route;
+
+        const { unmount } = render(
+          <PanelLayout>
+            <div>Contenido Restringido</div>
+          </PanelLayout>,
+        );
+
+        await waitFor(() => {
+          expect(mockReplace).toHaveBeenCalledWith(target);
+        });
+        expect(screen.queryByText('Contenido Restringido')).not.toBeInTheDocument();
+        unmount();
+      }
+    });
   });
 });
-

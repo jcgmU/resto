@@ -22,12 +22,14 @@ export interface TenantRepository {
   findBySlug(slug: string): Promise<TenantDTO | null>;
   save(tenant: TenantDTO): Promise<TenantDTO>;
   updateSettings(id: string, settings: { operatingMode?: string; estimatedPrepMinutes?: number; invoiceMode?: string }): Promise<TenantDTO>;
+  delete?(id: string): Promise<void>;
 }
 
 export interface UserRepository {
   findById(id: string): Promise<UserDTO | null>;
   findByEmail(tenantId: string, email: string): Promise<UserDTO | null>;
   findWithPasswordByEmail(tenantId: string, email: string): Promise<(UserDTO & { passwordHash: string }) | null>;
+  findWithPasswordById?(id: string): Promise<(UserDTO & { passwordHash: string }) | null>;
   listByTenant(tenantId: string): Promise<UserDTO[]>;
   save(user: UserDTO & { passwordHash: string }): Promise<UserDTO>;
 }
@@ -40,6 +42,7 @@ export interface RefreshTokenRepository {
     oldTokenHash: string,
     newToken: { tokenHash: string; expiresAt: Date }
   ): Promise<{ userId: string }>;
+  revokeAllForUser?(userId: string): Promise<void>;
 }
 
 export interface PasswordHasher {
@@ -66,3 +69,5 @@ export type RegisterTenantUseCase = UseCase<RegisterTenantRequest, RegisterTenan
 export type LoginUseCase = UseCase<{ email: string; password: string; tenantSlug?: string }, { user: UserDTO; tokens: AuthTokens }>;
 export type RefreshSessionUseCase = UseCase<{ refreshToken: string }, AuthTokens>;
 export type InviteUserUseCase = UseCase<InviteUserInput, UserDTO>;
+export type CreateTeamMemberUseCase = UseCase<{ tenantId: string; email: string; displayName: string; role: UserRole; password: string; monitorKind?: MonitorKind | string }, UserDTO>;
+export type ChangePasswordUseCase = UseCase<{ userId: string; currentPassword: string; newPassword: string }, void>;

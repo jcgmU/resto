@@ -22,12 +22,15 @@ import {
   FormattedCheckoutError,
 } from '../../../lib/api/checkout';
 import { ApiClient } from '../../../lib/api';
+import { getUserRole, normalizeUserRole } from '../../../lib/auth';
 import * as realtime from '../../../lib/realtime';
 
 function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOrdersOverride?: boolean }) {
   const searchParams = useSearchParams();
   const tableIdParam = searchParams.get('tableId');
+  const sessionParam = searchParams.get('session');
   const autoSelectedRef = useRef(false);
+
   const [sessions, setSessions] = useState<TableSessionDTO[]>([]);
   const [tables, setTables] = useState<TableDTO[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(true);
@@ -38,10 +41,14 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
   const [bill, setBill] = useState<BillDTO | null>(null);
   const [billError, setBillError] = useState<FormattedCheckoutError | null>(null);
 
+  const [currentRequestGen, setCurrentRequestGen] = useState(0);
+  const [loadedBillGen, setLoadedBillGen] = useState<number | null>(null);
   const [method, setMethod] = useState<PaymentMethod | null>(null);
   const [paymentError, setPaymentError] = useState<string | undefined>(undefined);
+  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [pendingOrders, setPendingOrders] = useState<PendingOrderSummaryDTO[]>([]);
   const [userRole, setUserRole] = useState<string>('');
+
   const [completedPayment, setCompletedPayment] = useState<{
     tableId: string;
     amount: number;
@@ -60,38 +67,59 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
     displayName: string;
   } | null>(null);
 
+  const isMountedRef = useRef(true);
+  const latestRequestedSessionIdRef = useRef<string | null>(null);
+  const billRequestGenRef = useRef(0);
+  const isProcessingPaymentRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const paidSessionIdsRef = useRef<Set<string>>(new Set());
+
   const fetchTables = async () => {
     try {
       const data = await apiFetchTables();
-      setTables(data);
+      if (!isMountedRef.current) return;
+      setTables(data.filter((t) => t && t.lifecycle !== 'deleted' && t.status !== 'deleted'));
     } catch {
       // no bloqueante si falla la lista de mesas
     }
   };
 
   const fetchActiveSessions = async () => {
+    if (!isMountedRef.current) return;
     setLoadingSessions(true);
     setSessionError(null);
     try {
       const data = await apiFetchActiveSessions();
-      setSessions(data);
+      if (!isMountedRef.current) return;
+      setSessions(data.filter((s) => !paidSessionIdsRef.current.has(s.sessionId)));
     } catch (err: any) {
+      if (!isMountedRef.current) return;
       setSessionError(parseCheckoutError(err));
     } finally {
-      setLoadingSessions(false);
+      if (isMountedRef.current) {
+        setLoadingSessions(false);
+      }
     }
   };
 
   useEffect(() => {
-    try {
-      const rawUser = typeof window !== 'undefined' ? window.localStorage?.getItem('resto_user') : null;
-      if (rawUser) {
-        const parsed = JSON.parse(rawUser);
-        setUserRole(String(parsed?.role || '').toUpperCase());
+    isMountedRef.current = true;
+
+    const jwtRole = getUserRole(ApiClient.token);
+    if (jwtRole) {
+      setUserRole(jwtRole);
+    } else {
+      try {
+        const rawUser = typeof window !== 'undefined' ? window.localStorage?.getItem('resto_user') : null;
+        if (rawUser) {
+          const parsed = JSON.parse(rawUser);
+          setUserRole(normalizeUserRole(parsed?.role) || '');
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
+
     fetchActiveSessions();
     fetchTables();
 
@@ -132,6 +160,11 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
     }
 
     return () => {
+      isMountedRef.current = false;
+      latestRequestedSessionIdRef.current = null;
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
@@ -147,16 +180,34 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
   }, []);
 
   useEffect(() => {
-    if (!tableIdParam || autoSelectedRef.current || sessions.length === 0) return;
-    const match = sessions.find((s) => s.tableId === tableIdParam && s.status !== 'closed');
-    if (match) {
+    if ((!tableIdParam && !sessionParam) || autoSelectedRef.current || sessions.length === 0) return;
+    const match = sessionParam
+      ? sessions.find((s) => s.sessionId === sessionParam && s.status !== 'closed')
+      : sessions.find((s) => s.tableId === tableIdParam && s.status !== 'closed');
+    if (match && !paidSessionIdsRef.current.has(match.sessionId)) {
       autoSelectedRef.current = true;
       handleSelectSession(match);
     }
-  }, [tableIdParam, sessions]);
+  }, [tableIdParam, sessionParam, sessions]);
 
   const handleSelectSession = async (session: TableSessionDTO) => {
+    if (paidSessionIdsRef.current.has(session.sessionId)) {
+      return;
+    }
+
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+
+    const requestedSessionId = session.sessionId;
+    const reqGen = ++billRequestGenRef.current;
+    latestRequestedSessionIdRef.current = requestedSessionId;
+
     setSelectedSession(session);
+    setCurrentRequestGen(reqGen);
+    setLoadedBillGen(null);
     setLoadingBill(true);
     setBill(null);
     setBillError(null);
@@ -168,78 +219,207 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
     setMethod(null);
 
     try {
-      const billData = await fetchSessionBill(session.sessionId);
+      const billData = await fetchSessionBill(requestedSessionId, {
+        signal: abortController.signal,
+      });
+
+      if (
+        !isMountedRef.current ||
+        paidSessionIdsRef.current.has(requestedSessionId) ||
+        billRequestGenRef.current !== reqGen ||
+        latestRequestedSessionIdRef.current !== requestedSessionId
+      ) {
+        return;
+      }
+
+      if (billData && billData.sessionId && billData.sessionId !== requestedSessionId) {
+        return;
+      }
+
+      if ((billData?.payment as any)?.status === 'COMPLETED') {
+        paidSessionIdsRef.current.add(requestedSessionId);
+        latestRequestedSessionIdRef.current = null;
+        setSessions((prev) => prev.filter((s) => s.sessionId !== requestedSessionId));
+        setSelectedSession(null);
+        setBill(null);
+        setLoadedBillGen(null);
+        setMethod(null);
+        return;
+      }
+
       setBill(billData);
+      setLoadedBillGen(reqGen);
     } catch (err: any) {
+      if (
+        !isMountedRef.current ||
+        paidSessionIdsRef.current.has(requestedSessionId) ||
+        billRequestGenRef.current !== reqGen ||
+        latestRequestedSessionIdRef.current !== requestedSessionId
+      ) {
+        return;
+      }
+      if (err?.name === 'AbortError' || abortController.signal.aborted) {
+        return;
+      }
       setBillError(parseCheckoutError(err));
     } finally {
-      setLoadingBill(false);
+      if (
+        isMountedRef.current &&
+        billRequestGenRef.current === reqGen &&
+        latestRequestedSessionIdRef.current === requestedSessionId
+      ) {
+        setLoadingBill(false);
+      }
     }
   };
 
+  const activeBill =
+    bill &&
+    selectedSession &&
+    bill.sessionId === selectedSession.sessionId &&
+    loadedBillGen !== null &&
+    loadedBillGen === currentRequestGen
+      ? bill
+      : null;
+
   const handleConfirmPayment = async (closePendingOrders?: boolean) => {
-    if (!selectedSession || !bill || !method) return;
-    setPaymentError(undefined);
-    if (!closePendingOrders) {
+    if (isProcessingPaymentRef.current || isProcessingPayment) return;
+    if (!selectedSession || !activeBill || !method) return;
+    if (loadingBill) return;
+    if (paidSessionIdsRef.current.has(selectedSession.sessionId)) return;
+    if (activeBill.sessionId !== selectedSession.sessionId) return;
+    if (
+      loadedBillGen === null ||
+      loadedBillGen !== currentRequestGen ||
+      billRequestGenRef.current !== currentRequestGen
+    ) {
+      return;
+    }
+
+    // Snapshot immutable state at confirmation time
+    const snapshotSessionId = selectedSession.sessionId;
+    const snapshotTableId = selectedSession.tableId;
+    const snapshotBillTotal = activeBill.total;
+    const snapshotMethod = method;
+    const snapshotRequestGen = billRequestGenRef.current;
+    const snapshotClosePending = closePendingOrders === true;
+
+    isProcessingPaymentRef.current = true;
+    setIsProcessingPayment(true);
+    if (!snapshotClosePending) {
+      setPaymentError(undefined);
       setPendingOrders([]);
     }
 
     try {
       const result = await confirmCheckout({
-        sessionId: selectedSession.sessionId,
-        tableId: selectedSession.tableId,
-        method,
-        amount: bill.total,
-        ...(closePendingOrders === true ? { closePendingOrders: true } : {}),
+        sessionId: snapshotSessionId,
+        tableId: snapshotTableId,
+        method: snapshotMethod,
+        amount: snapshotBillTotal,
+        ...(snapshotClosePending ? { closePendingOrders: true } : {}),
       });
+
+      if (!isMountedRef.current) return;
+
+      paidSessionIdsRef.current.add(snapshotSessionId);
+      setSessions((prev) => prev.filter((s) => s.sessionId !== snapshotSessionId));
 
       const paymentData = result.payment;
       setCompletedPayment({
-        tableId: selectedSession.tableId,
-        amount: result.amount || bill.total,
-        method,
-        sessionId: selectedSession.sessionId,
+        tableId: snapshotTableId,
+        amount: result.amount || snapshotBillTotal,
+        method: snapshotMethod,
+        sessionId: snapshotSessionId,
         invoiceStatus: paymentData?.invoiceStatus,
         invoiceRef: paymentData?.invoiceRef,
         invoiceError: paymentData?.invoiceError,
       });
 
-      setSelectedSession(null);
-      setBill(null);
-      setMethod(null);
-      setPendingOrders([]);
+      // Invalidate & clear selection if the currently selected session is the one that was just paid,
+      // even if request generation advanced due to an A -> B -> A selection switch while POST was in flight.
+      if (latestRequestedSessionIdRef.current === snapshotSessionId) {
+        if (abortControllerRef.current) {
+          abortControllerRef.current.abort();
+        }
+        const nextGen = ++billRequestGenRef.current;
+        latestRequestedSessionIdRef.current = null;
+        setCurrentRequestGen(nextGen);
+        setSelectedSession(null);
+        setBill(null);
+        setLoadedBillGen(null);
+        setLoadingBill(false);
+        setMethod(null);
+        setBillError(null);
+        setPaymentError(undefined);
+        setPendingOrders([]);
+      }
+
       await fetchActiveSessions();
     } catch (err: any) {
-      const parsed = parseCheckoutError(err);
-      setPaymentError(parsed.code || err.code || err.message || 'Error al procesar cobro');
-      if (parsed.pendingOrders && Array.isArray(parsed.pendingOrders)) {
-        setPendingOrders(parsed.pendingOrders);
+      if (!isMountedRef.current) return;
+      if (
+        latestRequestedSessionIdRef.current === snapshotSessionId &&
+        billRequestGenRef.current === snapshotRequestGen
+      ) {
+        const parsed = parseCheckoutError(err);
+        setPaymentError(parsed.code || err.code || err.message || 'Error al procesar cobro');
+        if (parsed.pendingOrders && Array.isArray(parsed.pendingOrders)) {
+          setPendingOrders(parsed.pendingOrders);
+        }
+      }
+    } finally {
+      isProcessingPaymentRef.current = false;
+      if (isMountedRef.current) {
+        setIsProcessingPayment(false);
       }
     }
   };
 
   const handleReleaseTable = async () => {
-    if (!selectedSession) return;
+    if (!selectedSession || isReleasing) return;
+    const snapshotSessionId = selectedSession.sessionId;
+    const snapshotTableId = selectedSession.tableId;
     setIsReleasing(true);
     setReleaseError(null);
 
     try {
-      await closeSession(selectedSession.sessionId);
+      await closeSession(snapshotSessionId);
+      if (!isMountedRef.current) return;
+
+      paidSessionIdsRef.current.add(snapshotSessionId);
       setIsReleaseModalOpen(false);
       setReleaseSuccess({
-        tableId: selectedSession.tableId,
-        displayName: getTableDisplayName(selectedSession.tableId, tables),
+        tableId: snapshotTableId,
+        displayName: getTableDisplayName(snapshotTableId, tables),
       });
+      setSessions((prev) => prev.filter((s) => s.sessionId !== snapshotSessionId));
 
-      setSelectedSession(null);
-      setBill(null);
-      setMethod(null);
+      if (latestRequestedSessionIdRef.current === snapshotSessionId) {
+        if (abortControllerRef.current) {
+          abortControllerRef.current.abort();
+        }
+        const nextGen = ++billRequestGenRef.current;
+        latestRequestedSessionIdRef.current = null;
+        setCurrentRequestGen(nextGen);
+        setSelectedSession(null);
+        setBill(null);
+        setLoadedBillGen(null);
+        setMethod(null);
+        setBillError(null);
+        setPaymentError(undefined);
+        setPendingOrders([]);
+      }
+
       await fetchActiveSessions();
     } catch (err: any) {
+      if (!isMountedRef.current) return;
       const parsed = parseCheckoutError(err);
       setReleaseError(parsed.code || parsed.message);
     } finally {
-      setIsReleasing(false);
+      if (isMountedRef.current) {
+        setIsReleasing(false);
+      }
     }
   };
 
@@ -248,12 +428,12 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
       await fetchActiveSessions();
       return;
     }
-    if (selectedSession && !bill) {
+    if (selectedSession && !activeBill) {
       await handleSelectSession(selectedSession);
       return;
     }
     if (paymentError) {
-      await handleConfirmPayment();
+      await handleConfirmPayment(false);
       return;
     }
     if (releaseError) {
@@ -267,7 +447,7 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
     : '';
 
   const pendingAmount =
-    bill && !bill.payment && bill.total > 0 ? bill.total : 0;
+    activeBill && !activeBill.payment && activeBill.total > 0 ? activeBill.total : 0;
 
   const canOverridePendingOrders =
     allowPendingOrdersOverride && (userRole === 'ADMIN' || userRole === 'MANAGER');
@@ -291,13 +471,17 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
                 try {
                   const retryRes = await retryInvoice(completedPayment.sessionId);
                   const pay = retryRes?.payment || retryRes;
-                  if (pay) {
-                    setCompletedPayment((prev) => prev ? {
-                      ...prev,
-                      invoiceStatus: pay.invoiceStatus,
-                      invoiceRef: pay.invoiceRef,
-                      invoiceError: pay.invoiceError,
-                    } : null);
+                  if (pay && isMountedRef.current) {
+                    setCompletedPayment((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            invoiceStatus: pay.invoiceStatus,
+                            invoiceRef: pay.invoiceRef,
+                            invoiceError: pay.invoiceError,
+                          }
+                        : null
+                    );
                   }
                 } catch {}
               }}
@@ -434,7 +618,7 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
           </BentoCard>
         )}
 
-        {billError && !bill && (
+        {billError && !activeBill && (
           billError.code === 'BILL_NOT_FOUND' ? (
             <BentoCard
               data-testid="bill-empty-state"
@@ -458,7 +642,7 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
                     width: '44px',
                     height: '44px',
                     borderRadius: 'var(--bento-inner-radius)',
-                    backgroundColor: 'rgba(0, 0, 0, 0.04)',
+                    backgroundColor: 'var(--bento-subtle)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -590,27 +774,31 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
           )
         )}
 
-        {bill && (
+        {activeBill && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <BillSummaryCard
-              bill={bill}
+              bill={activeBill}
               tables={tables}
               error={paymentError}
               onRetry={handleRetry}
               pendingOrders={pendingOrders}
               canOverridePendingOrders={canOverridePendingOrders}
               onOverridePendingOrders={() => handleConfirmPayment(true)}
+              isSubmitting={isProcessingPayment}
             />
             <PaymentMethodPicker selectedMethod={method} onSelect={setMethod} />
             <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
               <ConfirmPaymentButton
-                disabled={!method}
-                total={bill.total}
+                disabled={!method || loadingBill || isProcessingPayment}
+                loading={isProcessingPayment}
+                sessionId={selectedSession?.sessionId}
+                total={activeBill.total}
                 method={method}
                 onConfirm={() => handleConfirmPayment(false)}
               />
               <button
                 type="button"
+                disabled={isProcessingPayment}
                 onClick={() => setIsReleaseModalOpen(true)}
                 style={{
                   minHeight: '44px',
@@ -621,7 +809,7 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
                   border: '1px solid var(--bento-border)',
                   fontFamily: 'var(--bento-font-body)',
                   fontWeight: 600,
-                  cursor: 'pointer',
+                  cursor: isProcessingPayment ? 'not-allowed' : 'pointer',
                 }}
               >
                 Liberar mesa

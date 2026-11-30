@@ -1,5 +1,6 @@
-import { SessionServicePort, TableSessionDTO } from '@packages/shared-types';
+import { SessionServicePort } from '@packages/shared-types';
 import { SessionNotOrderableError, TableMismatchError } from '../domain/errors';
+import { OrderingSessionPort, SessionInfo } from '../domain/sessionValidation';
 
 /**
  * Deriva el tableId efectivo a partir de la sesión y el tableId provisto por el cliente,
@@ -24,7 +25,7 @@ export function deriveEffectiveTableId(
 }
 
 export interface CheckoutSessionGuardResult {
-  session: TableSessionDTO | null;
+  session: SessionInfo | null;
   effectiveTableId: string;
 }
 
@@ -36,7 +37,7 @@ export interface CheckoutSessionGuardResult {
  * - Deriva effectiveTableId y lanza TableMismatchError (409) si hay discrepancia.
  */
 export async function guardCheckoutSession(params: {
-  sessionService?: SessionServicePort;
+  sessionService?: SessionServicePort | OrderingSessionPort;
   tenantId: string;
   sessionId: string;
   inputTableId?: string;
@@ -50,7 +51,7 @@ export async function guardCheckoutSession(params: {
     hasExistingPayment = false,
   } = params;
 
-  if (!sessionService) {
+  if (!sessionService || typeof sessionService.getSession !== 'function') {
     return {
       session: null,
       effectiveTableId: inputTableId || 'default-table',
@@ -72,5 +73,5 @@ export async function guardCheckoutSession(params: {
 
   const effectiveTableId = deriveEffectiveTableId(session.tableId, inputTableId);
 
-  return { session, effectiveTableId };
+  return { session: session as SessionInfo, effectiveTableId };
 }

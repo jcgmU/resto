@@ -3,7 +3,6 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation';
 import {
   BentoCard,
-  BentoGrid,
   StatusChip,
   TabsPill,
   Skeleton,
@@ -17,19 +16,16 @@ import {
 } from '@packages/ui-components';
 import {
   TableDTO,
-  TableStatus,
   ZoneDTO,
   ReservationDTO,
   OperatingMode,
   formatCOP,
-  OrderDTO,
   computeOrderOverdue,
 } from '@packages/shared-types';
 import { ApiClient } from '../../../lib/api';
 import {
   fetchTables,
   createTable,
-  updateTable,
   deleteTable,
   staffOpenTableSession,
   fetchZones,
@@ -39,6 +35,11 @@ import {
   fetchTableQr,
   rotateTableQr,
 } from '../../../lib/api/tables';
+import {
+  canMutateTables,
+  deriveTableLifecycle,
+  updateTablesBatch,
+} from '../../../lib/tablesApi';
 import {
   fetchReservations,
   createReservation,
@@ -50,6 +51,14 @@ import {
   updateTenantSettings,
 } from '../../../lib/api/settings';
 import * as realtime from '../../../lib/realtime';
+import type { TableItem } from '../../../components/mesas/types';
+import { useTableSelection } from '../../../components/mesas/useTableSelection';
+import { BulkActionBar } from '../../../components/mesas/BulkActionBar';
+import { CreateTablesBatchModal } from '../../../components/mesas/CreateTablesBatchModal';
+import { EditTableModal } from '../../../components/mesas/EditTableModal';
+import { BatchEditModal } from '../../../components/mesas/BatchEditModal';
+import { DeleteTablesDialog } from '../../../components/mesas/DeleteTablesDialog';
+import { QrModal } from '../../../components/mesas/QrModal';
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -95,8 +104,15 @@ function isDateToday(isoOrDateStr: string): boolean {
   }
 }
 
+function formatTableDisplayTitle(label: string): string {
+  const trimmed = (label || '').trim();
+  if (!trimmed) return 'Mesa';
+  return /^\d+$/.test(trimmed) ? `Mesa ${trimmed}` : trimmed;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
+  const canManage = canMutateTables(ApiClient.token);
 
   // Datos principales
   const [loading, setLoading] = useState(true);
@@ -119,10 +135,20 @@ export default function DashboardPage() {
   const [tableFilter, setTableFilter] = useState<'TODAS' | 'LIBRES' | 'OCUPADAS' | 'RESERVADAS'>('TODAS');
   const [zoneFilter, setZoneFilter] = useState<string>('TODAS');
 
+  // Modo gestión (solo ADMIN y MANAGER)
+  const [managementMode, setManagementMode] = useState(false);
+  const effectiveManagementMode = canManage && managementMode;
+  const [showBatchCreateModal, setShowBatchCreateModal] = useState(false);
+  const [showBatchEditModal, setShowBatchEditModal] = useState(false);
+  const [tablesToDelete, setTablesToDelete] = useState<TableItem[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchActionError, setBatchActionError] = useState<string | null>(null);
+
   // Notificaciones / Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Modal Crear Mesa
+  // Modal Crear Mesa individual
   const [showCreateTableModal, setShowCreateTableModal] = useState(false);
   const [newTableLabel, setNewTableLabel] = useState('');
   const [newTableCapacity, setNewTableCapacity] = useState<number>(4);
@@ -130,16 +156,10 @@ export default function DashboardPage() {
   const [createTableError, setCreateTableError] = useState<string | null>(null);
   const [submittingTable, setSubmittingTable] = useState(false);
 
-  // Modal Editar Mesa
-  const [editingTable, setEditingTable] = useState<TableDTO | null>(null);
-  const [editTableLabel, setEditTableLabel] = useState('');
-  const [editTableCapacity, setEditTableCapacity] = useState<number>(4);
-  const [editTableZoneId, setEditTableZoneId] = useState<string>('');
-  const [editTableStatus, setEditTableStatus] = useState<TableStatus>('AVAILABLE');
-  const [editTableError, setEditTableError] = useState<string | null>(null);
-  const [submittingEditTable, setSubmittingEditTable] = useState(false);
+  // Modal Editar Mesa individual
+  const [editingTable, setEditingTable] = useState<TableItem | null>(null);
 
-  // Modal Eliminar Mesa
+  // Modal Eliminar Mesa individual
   const [deletingTable, setDeletingTable] = useState<TableDTO | null>(null);
   const [deleteTableError, setDeleteTableError] = useState<string | null>(null);
   const [submittingDelete, setSubmittingDelete] = useState(false);
@@ -184,19 +204,28 @@ export default function DashboardPage() {
   const [moveError, setMoveError] = useState<string | null>(null);
 
   const createTableModalRef = useRef<HTMLDivElement>(null);
-  const editTableModalRef = useRef<HTMLDivElement>(null);
   const deleteTableModalRef = useRef<HTMLDivElement>(null);
   const zonesModalRef = useRef<HTMLDivElement>(null);
   const reservationModalRef = useRef<HTMLDivElement>(null);
-  const qrModalRef = useRef<HTMLDivElement>(null);
   const moveTableModalRef = useRef<HTMLDivElement>(null);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = setTimeout(() => {
       setToastMessage(null);
     }, 3500);
-  };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadAllData = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) {
@@ -222,16 +251,22 @@ export default function DashboardPage() {
         ApiClient.request('/v1/service-calls?status=pending').catch(() => []),
       ]);
 
-      const normalizedTables: TableDTO[] = (Array.isArray(tablesRes) ? tablesRes : (tablesRes as any)?.data || []).map(
-        (t: any) => ({
+      const rawTablesList = Array.isArray(tablesRes)
+        ? tablesRes
+        : (tablesRes as any)?.data || [];
+      const normalizedTables: TableDTO[] = rawTablesList
+        .map((t: any) => ({
           ...t,
           tableId: t.tableId || t.id,
+          lifecycle: deriveTableLifecycle(t.status, t.lifecycle),
           capacity: t.capacity ?? 4,
-        })
-      );
+        }))
+        .filter((t: TableDTO) => t.lifecycle !== 'deleted' && t.status !== 'deleted');
       setTables(normalizedTables);
 
-      const normalizedZones: ZoneDTO[] = Array.isArray(zonesRes) ? zonesRes : (zonesRes as any)?.data || [];
+      const normalizedZones: ZoneDTO[] = Array.isArray(zonesRes)
+        ? zonesRes
+        : (zonesRes as any)?.data || [];
       setZones(normalizedZones);
 
       const normalizedReservations: ReservationDTO[] = Array.isArray(reservationsRes)
@@ -239,13 +274,19 @@ export default function DashboardPage() {
         : (reservationsRes as any)?.data || [];
       setReservations(normalizedReservations);
 
-      const sessionsData = Array.isArray(sessionsRes) ? sessionsRes : (sessionsRes as any)?.data || [];
+      const sessionsData = Array.isArray(sessionsRes)
+        ? sessionsRes
+        : (sessionsRes as any)?.data || [];
       setActiveSessions(sessionsData);
 
-      const ordersData = Array.isArray(ordersRes) ? ordersRes : (ordersRes as any)?.data || [];
+      const ordersData = Array.isArray(ordersRes)
+        ? ordersRes
+        : (ordersRes as any)?.data || [];
       setOrders(ordersData);
 
-      const callsData = Array.isArray(callsRes) ? callsRes : (callsRes as any)?.data || [];
+      const callsData = Array.isArray(callsRes)
+        ? callsRes
+        : (callsRes as any)?.data || [];
       setServiceCalls(callsData);
 
       if (settingsRes) {
@@ -256,16 +297,18 @@ export default function DashboardPage() {
         }
       }
 
-      ApiClient.request('/v1/identity/users')
-        .then((usersRes) => {
-          const list = Array.isArray(usersRes) ? usersRes : (usersRes as any)?.data || [];
-          setAvailableWaiters(list.filter((u: any) => String(u.role || '').toUpperCase() === 'WAITER'));
-        })
-        .catch(() => {});
+      if (canMutateTables(ApiClient.token)) {
+        ApiClient.request('/v1/identity/users')
+          .then((usersRes) => {
+            const list = Array.isArray(usersRes) ? usersRes : (usersRes as any)?.data || [];
+            setAvailableWaiters(list.filter((u: any) => String(u.role || '').toUpperCase() === 'WAITER'));
+          })
+          .catch(() => {});
+      }
     } catch (err: any) {
       setError(err?.message || 'Error al cargar los datos del dashboard');
     } finally {
-      setLoading(false);
+      if (!opts?.silent) setLoading(false);
     }
   }, []);
 
@@ -332,7 +375,7 @@ export default function DashboardPage() {
     };
   }, [loadAllData]);
 
-  // Manejo de foco y Escape en modales
+  // Manejo de foco y Escape en modales propios
   const attachModalKeyHandler = (
     ref: React.RefObject<HTMLDivElement | null>,
     onClose: () => void
@@ -368,13 +411,6 @@ export default function DashboardPage() {
   }, [showCreateTableModal]);
 
   useEffect(() => {
-    if (!editingTable) return;
-    const handler = attachModalKeyHandler(editTableModalRef, () => setEditingTable(null));
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [editingTable]);
-
-  useEffect(() => {
     if (!deletingTable) return;
     const handler = attachModalKeyHandler(deleteTableModalRef, () => setDeletingTable(null));
     window.addEventListener('keydown', handler);
@@ -396,13 +432,6 @@ export default function DashboardPage() {
   }, [showReservationModal]);
 
   useEffect(() => {
-    if (!activeTableQr) return;
-    const handler = attachModalKeyHandler(qrModalRef, () => setActiveTableQr(null));
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [activeTableQr]);
-
-  useEffect(() => {
     if (!movingTableData) return;
     const handler = attachModalKeyHandler(moveTableModalRef, () => setMovingTableData(null));
     window.addEventListener('keydown', handler);
@@ -413,7 +442,12 @@ export default function DashboardPage() {
   const activeSessionTableIds = useMemo(() => {
     const s = new Set<string>();
     activeSessions.forEach((sess) => {
-      if (sess.tableId && (sess.status === 'active' || !sess.status)) s.add(sess.tableId);
+      if (
+        sess.tableId &&
+        (sess.status === 'active' || sess.status === 'billRequested' || !sess.status)
+      ) {
+        s.add(sess.tableId);
+      }
     });
     return s;
   }, [activeSessions]);
@@ -428,19 +462,21 @@ export default function DashboardPage() {
     return new Set(activeReservationsToday.map((r) => r.tableId));
   }, [activeReservationsToday]);
 
-  // Mapeo y estado de cada mesa
+  // Mapeo y estado de cada mesa (Q4 status + lifecycle)
   const enrichedTables = useMemo(() => {
     return tables.map((t) => {
-      const isOccupied = activeSessionTableIds.has(t.tableId) || t.status === 'OCCUPIED';
-      const isReserved = !isOccupied && (todayReservedTableIds.has(t.tableId) || t.status === 'RESERVED');
-      const isDisabled = t.status === 'DISABLED' || t.status === 'inactive';
+      const lifecycle = deriveTableLifecycle(t.status, t.lifecycle);
+      const upperStatus = typeof t.status === 'string' ? t.status.trim().toUpperCase() : '';
+      const isDisabled =
+        lifecycle === 'inactive' || upperStatus === 'DISABLED' || upperStatus === 'INACTIVE';
+      const isOccupied = !isDisabled && (activeSessionTableIds.has(t.tableId) || upperStatus === 'OCCUPIED');
+      const isReserved = !isDisabled && !isOccupied && (todayReservedTableIds.has(t.tableId) || upperStatus === 'RESERVED');
 
       let effectiveStatus: 'LIBRE' | 'OCUPADA' | 'RESERVADA' | 'DESHABILITADA' = 'LIBRE';
       if (isDisabled) effectiveStatus = 'DESHABILITADA';
       else if (isOccupied) effectiveStatus = 'OCUPADA';
       else if (isReserved) effectiveStatus = 'RESERVADA';
 
-      // Consumo estimado en órdenes activas
       const tableOrders = orders.filter(
         (o) => o.tableId === t.tableId && ['PLACED', 'IN_KITCHEN', 'READY'].includes(o.status)
       );
@@ -451,6 +487,7 @@ export default function DashboardPage() {
 
       return {
         ...t,
+        lifecycle,
         effectiveStatus,
         capacity: t.capacity ?? 4,
         zoneName,
@@ -459,7 +496,26 @@ export default function DashboardPage() {
     });
   }, [tables, activeSessionTableIds, todayReservedTableIds, zones, orders]);
 
-  // Métricas para las 3 tarjetas superiores
+  // Selección múltiple para Modo gestión
+  const tableItems = useMemo<TableItem[]>(
+    () =>
+      tables.map((t) => ({
+        ...t,
+        createdAt: t.createdAt || '',
+      })),
+    [tables]
+  );
+
+  const {
+    isSelected,
+    toggleOne,
+    clearSelection,
+    toggleAllVisible,
+    selectedCount,
+    selectedTables,
+  } = useTableSelection(tableItems);
+
+  // Métricas para tarjetas superiores
   const metrics = useMemo(() => {
     const occupiedCount = enrichedTables.filter((t) => t.effectiveStatus === 'OCUPADA').length;
     const reservedCount = enrichedTables.filter((t) => t.effectiveStatus === 'RESERVADA').length;
@@ -482,6 +538,14 @@ export default function DashboardPage() {
       return matchesStatus && matchesZone;
     });
   }, [enrichedTables, tableFilter, zoneFilter]);
+
+  const visibleTableIds = useMemo(
+    () => filteredTables.map((t) => t.tableId),
+    [filteredTables]
+  );
+
+  const allVisibleSelected =
+    visibleTableIds.length > 0 && visibleTableIds.every((id) => isSelected(id));
 
   // Active orders count for KPI delta / operational metrics
   const activeOrders = useMemo(() => {
@@ -511,8 +575,9 @@ export default function DashboardPage() {
     });
   }, [activeOrders, estimatedPrepMinutes]);
 
-  // Cambiar modo de operación
+  // Cambiar modo de operación (solo A/M)
   const handleToggleOperatingMode = async () => {
+    if (!canManage) return;
     const newMode: OperatingMode = operatingMode === 'hybrid' ? 'waiter_only' : 'hybrid';
     setOperatingMode(newMode);
     try {
@@ -531,13 +596,14 @@ export default function DashboardPage() {
     }
   };
 
-  // Cambiar SLA
+  // Cambiar SLA (solo A/M)
   const handleSlaChange = (newVal: number) => {
+    if (!canManage) return;
     setEstimatedPrepMinutes(newVal);
   };
 
   const handleSlaCommit = async (newVal: number) => {
-    if (newVal === lastPersistedSlaRef.current) return;
+    if (!canManage || newVal === lastPersistedSlaRef.current) return;
     try {
       await updateTenantSettings({ estimatedPrepMinutes: newVal });
       lastPersistedSlaRef.current = newVal;
@@ -547,12 +613,12 @@ export default function DashboardPage() {
     }
   };
 
-  // Acciones de mesa
+  // Acciones operativas de mesa
   const handleOcuparMesa = async (tableId: string, label: string) => {
     try {
       await staffOpenTableSession(tableId);
       showToast(`Mesa ${label} ocupada correctamente`);
-      await loadAllData();
+      await loadAllData({ silent: true });
     } catch (err: any) {
       showToast(err?.message || 'Error al ocupar mesa');
     }
@@ -568,7 +634,7 @@ export default function DashboardPage() {
         await staffOpenTableSession(tableId);
         showToast(`Mesa ${label} ocupada`);
       }
-      await loadAllData();
+      await loadAllData({ silent: true });
     } catch (err: any) {
       showToast(err?.message || 'Error al sentar cliente');
     }
@@ -580,7 +646,7 @@ export default function DashboardPage() {
       if (res) {
         await cancelReservation(res.id);
         showToast('Reserva cancelada');
-        await loadAllData();
+        await loadAllData({ silent: true });
       }
     } catch (err: any) {
       showToast(err?.message || 'Error al cancelar reserva');
@@ -598,7 +664,9 @@ export default function DashboardPage() {
   // Cambio de Mesa (R12)
   const handleOpenMoveTable = (tableId: string, label: string) => {
     const session = activeSessions.find(
-      (s) => (s.tableId === tableId || (s as any).id === tableId) && (s.status === 'active' || s.status === 'billRequested')
+      (s) =>
+        (s.tableId === tableId || (s as any).id === tableId) &&
+        (s.status === 'active' || s.status === 'billRequested')
     );
     if (!session) {
       showToast('No se encontró sesión activa en esta mesa');
@@ -630,7 +698,7 @@ export default function DashboardPage() {
       showToast(`Mesa ${movingTableData.sourceTableLabel} cambiada con éxito`);
       setMovingTableData(null);
       setTargetMoveTableId('');
-      await loadAllData();
+      await loadAllData({ silent: true });
     } catch (err: any) {
       setMoveError(err?.message || 'Error al cambiar mesa');
     } finally {
@@ -640,15 +708,53 @@ export default function DashboardPage() {
 
   const availableMoveTables = useMemo(() => {
     return tables.filter((t) => {
+      const lifecycle = deriveTableLifecycle(t.status, t.lifecycle);
+      const isDisabled =
+        lifecycle === 'inactive' || t.status === 'DISABLED' || t.status === 'inactive';
       const isOccupied = activeSessionTableIds.has(t.tableId) || t.status === 'OCCUPIED';
       const isCurrent = movingTableData ? t.tableId === movingTableData.sourceTableId : false;
-      const isDisabled = t.status === 'DISABLED' || t.status === 'inactive';
       return !isOccupied && !isCurrent && !isDisabled;
     });
   }, [tables, activeSessionTableIds, movingTableData]);
 
-  // CRUD Mesas
+  // Acciones de gestión (solo A/M)
+  const handleToggleManagementMode = () => {
+    if (!canManage) return;
+    setManagementMode((prev) => {
+      if (prev) {
+        clearSelection();
+        setBatchActionError(null);
+      }
+      return !prev;
+    });
+  };
+
+  const handleQuickBatchStatus = async (status: 'AVAILABLE' | 'DISABLED') => {
+    if (!canManage || selectedTables.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    setBatchActionError(null);
+    try {
+      await updateTablesBatch(
+        selectedTables.map((t) => ({ tableId: t.tableId, status }))
+      );
+      const count = selectedTables.length;
+      await loadAllData({ silent: true });
+      clearSelection();
+      showToast(
+        status === 'AVAILABLE'
+          ? `${count} mesa(s) activadas`
+          : `${count} mesa(s) deshabilitadas`
+      );
+    } catch (err: any) {
+      setBatchActionError(err?.message || 'Error al actualizar mesas en lote');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  // CRUD Mesas individual
   const handleOpenCreateTable = () => {
+    if (!canManage) return;
     setNewTableLabel('');
     setNewTableCapacity(4);
     setNewTableZoneId(zones[0]?.id || '');
@@ -658,8 +764,13 @@ export default function DashboardPage() {
 
   const handleSubmitCreateTable = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManage) return;
     if (!newTableLabel.trim()) {
       setCreateTableError('Ingresa un número o nombre para la mesa');
+      return;
+    }
+    if (zones.length > 0 && !newTableZoneId.trim()) {
+      setCreateTableError('Selecciona una zona para la mesa');
       return;
     }
     setSubmittingTable(true);
@@ -673,7 +784,7 @@ export default function DashboardPage() {
       });
       setShowCreateTableModal(false);
       showToast(`Mesa ${newTableLabel.trim()} creada`);
-      await loadAllData();
+      await loadAllData({ silent: true });
     } catch (err: any) {
       setCreateTableError(err?.message || 'Error al crear la mesa');
     } finally {
@@ -681,48 +792,24 @@ export default function DashboardPage() {
     }
   };
 
-  const handleOpenEditTable = (t: TableDTO) => {
-    setEditingTable(t);
-    setEditTableLabel(t.label);
-    setEditTableCapacity(t.capacity || 4);
-    setEditTableZoneId(t.zoneId || '');
-    setEditTableStatus(t.status || 'AVAILABLE');
-    setEditTableError(null);
-  };
-
-  const handleSubmitEditTable = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingTable) return;
-    setSubmittingEditTable(true);
-    setEditTableError(null);
-    try {
-      await updateTable(editingTable.tableId, {
-        label: editTableLabel.trim(),
-        capacity: Number(editTableCapacity) || 4,
-        zoneId: editTableZoneId || undefined,
-        status: editTableStatus,
-      });
-      setEditingTable(null);
-      showToast(`Mesa ${editTableLabel} actualizada`);
-      await loadAllData();
-    } catch (err: any) {
-      setEditTableError(err?.message || 'Error al actualizar mesa');
-    } finally {
-      setSubmittingEditTable(false);
-    }
-  };
-
   const handleConfirmDeleteTable = async () => {
-    if (!deletingTable) return;
+    if (!canManage || !deletingTable) return;
     setSubmittingDelete(true);
     setDeleteTableError(null);
     try {
       await deleteTable(deletingTable.tableId);
+      const deletedLabel = deletingTable.label;
       setDeletingTable(null);
-      showToast(`Mesa ${deletingTable.label} eliminada`);
-      await loadAllData();
+      showToast(`Mesa ${deletedLabel} eliminada`);
+      await loadAllData({ silent: true });
     } catch (err: any) {
-      setDeleteTableError(err?.message || 'Error al eliminar mesa');
+      if (err?.code === 'TABLE_HAS_ACTIVE_SESSION') {
+        setDeleteTableError('No se puede eliminar una mesa con sesión activa');
+      } else if (err?.code === 'TABLE_HAS_ACTIVE_RESERVATION') {
+        setDeleteTableError('No se puede eliminar una mesa con reserva activa');
+      } else {
+        setDeleteTableError(err?.message || 'Error al eliminar mesa');
+      }
     } finally {
       setSubmittingDelete(false);
     }
@@ -744,7 +831,8 @@ export default function DashboardPage() {
     }
   };
 
-  const handleRotateQrCode = async (table: TableDTO) => {
+  const handleRotateQrCode = async (table: TableItem) => {
+    if (!canManage) return;
     setQrLoading(true);
     setQrError(null);
     try {
@@ -761,7 +849,7 @@ export default function DashboardPage() {
   // CRUD Zonas
   const handleCreateZone = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newZoneName.trim()) return;
+    if (!canManage || !newZoneName.trim()) return;
     setSubmittingZone(true);
     setZoneActionError(null);
     try {
@@ -774,7 +862,7 @@ export default function DashboardPage() {
       setNewZoneSortOrder(0);
       setNewZoneStaffIds([]);
       showToast('Zona creada');
-      await loadAllData();
+      await loadAllData({ silent: true });
     } catch (err: any) {
       setZoneActionError(err?.message || 'Error al crear zona');
     } finally {
@@ -783,7 +871,7 @@ export default function DashboardPage() {
   };
 
   const handleUpdateZone = async (zoneId: string) => {
-    if (!editZoneName.trim()) return;
+    if (!canManage || !editZoneName.trim()) return;
     setSubmittingZone(true);
     setZoneActionError(null);
     try {
@@ -794,7 +882,7 @@ export default function DashboardPage() {
       setEditingZoneId(null);
       setEditZoneStaffIds([]);
       showToast('Zona actualizada');
-      await loadAllData();
+      await loadAllData({ silent: true });
     } catch (err: any) {
       setZoneActionError(err?.message || 'Error al actualizar zona');
     } finally {
@@ -803,12 +891,13 @@ export default function DashboardPage() {
   };
 
   const handleDeleteZone = async (zoneId: string) => {
+    if (!canManage) return;
     setSubmittingZone(true);
     setZoneActionError(null);
     try {
       await deleteZone(zoneId);
       showToast('Zona eliminada');
-      await loadAllData();
+      await loadAllData({ silent: true });
     } catch (err: any) {
       setZoneActionError(err?.message || 'Error al eliminar zona');
     } finally {
@@ -851,7 +940,7 @@ export default function DashboardPage() {
 
       setShowReservationModal(false);
       showToast(`Reserva confirmada para ${resCustomerName}`);
-      await loadAllData();
+      await loadAllData({ silent: true });
     } catch (err: any) {
       setReservationError(err?.message || 'Error al crear la reserva');
     } finally {
@@ -886,7 +975,7 @@ export default function DashboardPage() {
       <ErrorState
         title="Error al cargar dashboard"
         message={error}
-        onRetry={loadAllData}
+        onRetry={() => loadAllData()}
         retryLabel="Reintentar"
       />
     );
@@ -903,7 +992,7 @@ export default function DashboardPage() {
             top: '24px',
             left: '50%',
             transform: 'translateX(-50%)',
-            zIndex: 100,
+            zIndex: 1100,
             backgroundColor: 'var(--bento-overlay-dark)',
             color: 'var(--bento-card-bg-solid)',
             padding: '10px 24px',
@@ -958,16 +1047,17 @@ export default function DashboardPage() {
             data-testid="operating-mode-toggle"
             aria-label="Toggle Modo de Operación"
             onClick={handleToggleOperatingMode}
-            disabled={savingSettings}
+            disabled={!canManage || savingSettings}
             style={{
               padding: '8px 16px',
               borderRadius: 'var(--bento-pill-radius)',
               fontSize: '0.8125rem',
               fontWeight: 600,
-              cursor: savingSettings ? 'wait' : 'pointer',
+              cursor: !canManage ? 'default' : savingSettings ? 'wait' : 'pointer',
+              opacity: !canManage ? 0.75 : 1,
               transition: 'all 0.2s ease',
               border: '1px solid',
-              backgroundColor: operatingMode === 'hybrid' ? 'rgba(255, 255, 255, 0.9)' : 'var(--bento-primary)',
+              backgroundColor: operatingMode === 'hybrid' ? 'var(--bento-card-bg-solid)' : 'var(--bento-primary)',
               borderColor: operatingMode === 'hybrid' ? 'var(--bento-border)' : 'var(--bento-primary)',
               color: operatingMode === 'hybrid' ? 'var(--bento-text)' : 'var(--bento-card-bg-solid)',
               boxShadow: 'var(--bento-card-shadow)',
@@ -979,7 +1069,7 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* 1. Resumen Operativo: 3 tarjetas métricas superiores */}
+      {/* 1. Resumen Operativo: tarjetas métricas superiores */}
       <section aria-label="Indicadores clave de rendimiento">
         <div
           style={{
@@ -992,7 +1082,7 @@ export default function DashboardPage() {
           {/* Tarjeta 1: Mesas Ocupadas */}
           <BentoCard
             style={{
-              backgroundColor: 'rgba(255, 255, 255, 0.65)',
+              backgroundColor: 'var(--bento-card-bg)',
               padding: '24px',
               position: 'relative',
               overflow: 'hidden',
@@ -1020,7 +1110,7 @@ export default function DashboardPage() {
               </div>
               <span
                 style={{
-                  backgroundColor: 'rgba(224, 166, 166, 0.25)',
+                  backgroundColor: 'var(--bento-status-occupied-bg)',
                   color: 'var(--bento-danger-text)',
                   padding: '4px 10px',
                   borderRadius: '6px',
@@ -1031,7 +1121,6 @@ export default function DashboardPage() {
                 Activas
               </span>
             </div>
-            {/* KPI Delta compatible */}
             <div style={{ marginTop: '8px' }}>
               <KpiDelta
                 label="Mesas Activas"
@@ -1050,7 +1139,7 @@ export default function DashboardPage() {
           {/* Tarjeta 2: Mesas Libres y Reservadas (Disponibilidad) */}
           <BentoCard
             style={{
-              backgroundColor: 'rgba(255, 255, 255, 0.65)',
+              backgroundColor: 'var(--bento-card-bg)',
               padding: '24px',
               position: 'relative',
               overflow: 'hidden',
@@ -1085,7 +1174,6 @@ export default function DashboardPage() {
                 </span>
               </div>
             </div>
-            {/* KPI Delta compatible para pedidos activos */}
             <KpiDelta
               label="Pedidos Activos"
               value={String(activeOrdersCount)}
@@ -1098,7 +1186,7 @@ export default function DashboardPage() {
           {/* Tarjeta 3: Tiempo Límite Estimado (SLA) interactivo */}
           <BentoCard
             style={{
-              backgroundColor: 'rgba(255, 255, 255, 0.65)',
+              backgroundColor: 'var(--bento-card-bg)',
               padding: '24px',
               position: 'relative',
               overflow: 'hidden',
@@ -1119,7 +1207,7 @@ export default function DashboardPage() {
               </div>
               <span
                 style={{
-                  backgroundColor: 'rgba(255, 255, 255, 0.8)',
+                  backgroundColor: 'var(--bento-card-bg-solid)',
                   border: '1px solid var(--bento-border)',
                   color: 'var(--bento-text)',
                   padding: '4px 10px',
@@ -1138,6 +1226,7 @@ export default function DashboardPage() {
                 min={5}
                 max={120}
                 value={estimatedPrepMinutes}
+                disabled={!canManage}
                 aria-label="Tiempo Límite Estimado (SLA)"
                 onChange={(e) => handleSlaChange(Number(e.target.value))}
                 onMouseUp={(e) => handleSlaCommit(Number((e.target as HTMLInputElement).value))}
@@ -1146,7 +1235,7 @@ export default function DashboardPage() {
                 style={{
                   width: '100%',
                   accentColor: 'var(--bento-primary)',
-                  cursor: 'pointer',
+                  cursor: canManage ? 'pointer' : 'default',
                 }}
               />
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.6875rem', color: 'var(--bento-text-muted)' }}>
@@ -1161,7 +1250,7 @@ export default function DashboardPage() {
           <BentoCard
             data-testid="overdue-orders-card"
             style={{
-              backgroundColor: 'rgba(255, 255, 255, 0.65)',
+              backgroundColor: 'var(--bento-card-bg)',
               padding: '24px',
               position: 'relative',
               overflow: 'hidden',
@@ -1192,7 +1281,7 @@ export default function DashboardPage() {
               </div>
               <span
                 style={{
-                  backgroundColor: overdueOrders.length > 0 ? 'rgba(224, 166, 166, 0.25)' : 'rgba(166, 224, 186, 0.25)',
+                  backgroundColor: overdueOrders.length > 0 ? 'var(--bento-status-occupied-bg)' : 'var(--bento-status-available-bg)',
                   color: overdueOrders.length > 0 ? 'var(--bento-danger-text)' : 'var(--bento-status-available-text)',
                   padding: '4px 10px',
                   borderRadius: '6px',
@@ -1239,7 +1328,7 @@ export default function DashboardPage() {
                           fontSize: '0.75rem',
                           padding: '4px 8px',
                           borderRadius: '4px',
-                          backgroundColor: 'rgba(0, 0, 0, 0.03)',
+                          backgroundColor: 'var(--bento-subtle)',
                         }}
                       >
                         <span style={{ fontWeight: 600, color: 'var(--bento-text)' }}>
@@ -1273,9 +1362,9 @@ export default function DashboardPage() {
         </FeatureGuard>
       </section>
 
-      {/* 2. Plano de Mesas con Filtros y CRUD */}
+      {/* 2. Plano de Mesas con Filtros, Modo gestión (A/M) y CRUD */}
       <section aria-label="Plano de mesas">
-        <BentoCard style={{ backgroundColor: 'rgba(255, 255, 255, 0.5)', padding: '24px' }}>
+        <BentoCard style={{ backgroundColor: 'var(--bento-panel-bg)', padding: '24px' }}>
           <div
             style={{
               display: 'flex',
@@ -1313,7 +1402,7 @@ export default function DashboardPage() {
                     padding: '6px 12px',
                     borderRadius: 'var(--bento-inner-radius)',
                     border: '1px solid var(--bento-border)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
+                    backgroundColor: 'var(--bento-card-bg-solid)',
                     fontSize: '0.8125rem',
                     color: 'var(--bento-text)',
                     outline: 'none',
@@ -1343,46 +1432,178 @@ export default function DashboardPage() {
                 ariaLabel="Filtrar mesas por estado"
               />
 
-              {/* Botón Gestión Zonas */}
-              <button
-                type="button"
-                onClick={() => setShowZonesModal(true)}
-                style={{
-                  padding: '8px 14px',
-                  backgroundColor: 'rgba(255,255,255,0.7)',
-                  color: 'var(--bento-text)',
-                  border: '1px solid var(--bento-border)',
-                  borderRadius: 'var(--bento-pill-radius)',
-                  fontSize: '0.8125rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  minHeight: '36px',
-                }}
-              >
-                Zonas
-              </button>
+              {/* Controles de gestión (solo ADMIN y MANAGER) */}
+              {canManage && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="management-mode-toggle"
+                    aria-pressed={effectiveManagementMode}
+                    onClick={handleToggleManagementMode}
+                    style={{
+                      padding: '8px 14px',
+                      backgroundColor: effectiveManagementMode
+                        ? 'var(--bento-accent-strong)'
+                        : 'var(--bento-card-bg-solid)',
+                      color: effectiveManagementMode
+                        ? 'var(--bento-card-bg-solid)'
+                        : 'var(--bento-text)',
+                      border: effectiveManagementMode
+                        ? '1px solid var(--bento-accent-strong)'
+                        : '1px solid var(--bento-border)',
+                      borderRadius: 'var(--bento-pill-radius)',
+                      fontSize: '0.8125rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      minHeight: '36px',
+                      fontFamily: 'var(--bento-font-body)',
+                    }}
+                  >
+                    Modo gestión
+                  </button>
 
-              {/* Botón Nueva Mesa */}
-              <button
-                type="button"
-                onClick={handleOpenCreateTable}
-                style={{
-                  padding: '8px 16px',
-                  backgroundColor: 'var(--bento-primary)',
-                  color: 'var(--bento-card-bg-solid)',
-                  borderRadius: 'var(--bento-pill-radius)',
-                  border: '1px solid var(--bento-primary)',
-                  fontSize: '0.8125rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  boxShadow: 'var(--bento-card-shadow)',
-                  minHeight: '36px',
-                }}
-              >
-                + Nueva Mesa
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowZonesModal(true)}
+                    style={{
+                      padding: '8px 14px',
+                      backgroundColor: 'var(--bento-card-bg-solid)',
+                      color: 'var(--bento-text)',
+                      border: '1px solid var(--bento-border)',
+                      borderRadius: 'var(--bento-pill-radius)',
+                      fontSize: '0.8125rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      minHeight: '36px',
+                    }}
+                  >
+                    Zonas
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenCreateTable}
+                    style={{
+                      padding: '8px 16px',
+                      backgroundColor: 'var(--bento-primary)',
+                      color: 'var(--bento-card-bg-solid)',
+                      borderRadius: 'var(--bento-pill-radius)',
+                      border: '1px solid var(--bento-primary)',
+                      fontSize: '0.8125rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      boxShadow: 'var(--bento-card-shadow)',
+                      minHeight: '36px',
+                    }}
+                  >
+                    + Nueva Mesa
+                  </button>
+                </>
+              )}
             </div>
           </div>
+
+          {/* Barra de herramientas de Modo gestión (solo A/M) */}
+          {effectiveManagementMode && (
+            <div
+              data-testid="management-mode-toolbar"
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                padding: '12px 16px',
+                marginBottom: '16px',
+                backgroundColor: 'var(--bento-card-bg)',
+                borderRadius: 'var(--bento-inner-radius)',
+                border: '1px solid var(--bento-border)',
+              }}
+            >
+              <span
+                style={{
+                  fontSize: '0.85rem',
+                  fontWeight: 600,
+                  color: 'var(--bento-text-strong)',
+                }}
+              >
+                Modo gestión activo: selecciona mesas para editarlas o eliminarlas en lote
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {filteredTables.length > 0 && selectedCount === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => toggleAllVisible(visibleTableIds)}
+                    style={{
+                      minHeight: '36px',
+                      padding: '0 14px',
+                      backgroundColor: 'var(--bento-card-bg-solid)',
+                      color: 'var(--bento-text)',
+                      border: '1px solid var(--bento-border)',
+                      borderRadius: 'var(--bento-pill-radius)',
+                      fontSize: '0.8125rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      fontFamily: 'var(--bento-font-body)',
+                    }}
+                  >
+                    Seleccionar todas
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowBatchCreateModal(true)}
+                  style={{
+                    minHeight: '36px',
+                    padding: '0 14px',
+                    backgroundColor: 'var(--bento-primary)',
+                    color: 'var(--bento-card-bg-solid)',
+                    border: '1px solid var(--bento-primary)',
+                    borderRadius: 'var(--bento-pill-radius)',
+                    fontSize: '0.8125rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    fontFamily: 'var(--bento-font-body)',
+                  }}
+                >
+                  Crear en lote
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Barra de acciones en lote */}
+          {effectiveManagementMode && selectedCount > 0 && (
+            <BulkActionBar
+              selectedCount={selectedCount}
+              totalCount={visibleTableIds.length}
+              allSelected={allVisibleSelected}
+              busy={batchBusy}
+              onToggleSelectAll={() => toggleAllVisible(visibleTableIds)}
+              onClearSelection={clearSelection}
+              onActivateSelected={() => handleQuickBatchStatus('AVAILABLE')}
+              onDeactivateSelected={() => handleQuickBatchStatus('DISABLED')}
+              onBatchEditSelected={() => setShowBatchEditModal(true)}
+              onDeleteSelected={() => setTablesToDelete(selectedTables)}
+            />
+          )}
+
+          {batchActionError && (
+            <div
+              role="alert"
+              style={{
+                padding: '10px 14px',
+                backgroundColor: 'var(--bento-note-item-bg)',
+                color: 'var(--bento-status-occupied-text)',
+                border: '1px solid var(--bento-status-occupied)',
+                borderRadius: 'var(--bento-inner-radius)',
+                marginBottom: '16px',
+                fontSize: '0.875rem',
+              }}
+            >
+              {batchActionError}
+            </div>
+          )}
 
           {/* Grid de Mesas */}
           {filteredTables.length === 0 ? (
@@ -1426,17 +1647,20 @@ export default function DashboardPage() {
                     ? ('warning' as const)
                     : ('neutral' as const);
 
-                const tableTitle = t.label.toLowerCase().startsWith('mesa') ? t.label : `Mesa ${t.label}`;
+                const tableTitle = formatTableDisplayTitle(t.label);
+                const selected = effectiveManagementMode && isSelected(t.tableId);
 
                 return (
                   <div
                     key={t.tableId}
                     data-testid={`table-card-${t.tableId}`}
                     style={{
-                      backgroundColor: 'rgba(255, 255, 255, 0.75)',
+                      backgroundColor: 'var(--bento-card-bg-solid)',
                       borderRadius: 'var(--bento-card-radius)',
                       padding: '16px',
-                      border: '1px solid rgba(255, 255, 255, 0.9)',
+                      border: selected
+                        ? '2px solid var(--bento-primary)'
+                        : '1px solid var(--bento-border)',
                       boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
                       display: 'flex',
                       flexDirection: 'column',
@@ -1446,10 +1670,20 @@ export default function DashboardPage() {
                   >
                     <div>
                       {/* Cabecera tarjeta */}
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '4px' }}>
-                        <span style={{ fontSize: '1.125rem', fontWeight: 600, color: 'var(--bento-text)' }}>
-                          {tableTitle}
-                        </span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '4px', gap: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          {effectiveManagementMode && (
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              onChange={() => toggleOne(t.tableId)}
+                              aria-label={`Seleccionar ${tableTitle}`}
+                            />
+                          )}
+                          <span style={{ fontSize: '1.125rem', fontWeight: 600, color: 'var(--bento-text)' }}>
+                            {tableTitle}
+                          </span>
+                        </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                           <span
                             aria-hidden="true"
@@ -1483,7 +1717,7 @@ export default function DashboardPage() {
                       style={{
                         marginTop: '16px',
                         paddingTop: '12px',
-                        borderTop: '1px solid rgba(0,0,0,0.06)',
+                        borderTop: '1px solid var(--bento-subtle)',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: '8px',
@@ -1498,7 +1732,7 @@ export default function DashboardPage() {
                               style={{
                                 flex: 1,
                                 padding: '6px 10px',
-                                backgroundColor: 'rgba(255,255,255,0.9)',
+                                backgroundColor: 'var(--bento-subtle)',
                                 color: 'var(--bento-text)',
                                 border: '1px solid var(--bento-border)',
                                 borderRadius: 'var(--bento-inner-radius)',
@@ -1515,9 +1749,9 @@ export default function DashboardPage() {
                               style={{
                                 flex: 1,
                                 padding: '6px 10px',
-                                backgroundColor: 'rgba(220, 201, 138, 0.25)',
+                                backgroundColor: 'var(--bento-status-reserved-bg)',
                                 color: 'var(--bento-status-reserved-text)',
-                                border: '1px solid rgba(220, 201, 138, 0.5)',
+                                border: '1px solid var(--bento-status-reserved)',
                                 borderRadius: 'var(--bento-inner-radius)',
                                 fontSize: '0.75rem',
                                 fontWeight: 600,
@@ -1553,7 +1787,7 @@ export default function DashboardPage() {
                               onClick={() => handleOpenMoveTable(t.tableId, t.label)}
                               style={{
                                 padding: '8px 12px',
-                                backgroundColor: 'rgba(255,255,255,0.9)',
+                                backgroundColor: 'var(--bento-subtle)',
                                 color: 'var(--bento-text)',
                                 border: '1px solid var(--bento-border)',
                                 borderRadius: 'var(--bento-inner-radius)',
@@ -1575,7 +1809,7 @@ export default function DashboardPage() {
                               style={{
                                 flex: 1,
                                 padding: '6px 10px',
-                                backgroundColor: 'rgba(255,255,255,0.9)',
+                                backgroundColor: 'var(--bento-subtle)',
                                 color: 'var(--bento-text)',
                                 border: '1px solid var(--bento-border)',
                                 borderRadius: 'var(--bento-inner-radius)',
@@ -1592,7 +1826,7 @@ export default function DashboardPage() {
                               style={{
                                 flex: 1,
                                 padding: '6px 10px',
-                                backgroundColor: 'rgba(255,255,255,0.7)',
+                                backgroundColor: 'var(--bento-card-bg-solid)',
                                 color: 'var(--bento-text-muted)',
                                 border: '1px solid var(--bento-border)',
                                 borderRadius: 'var(--bento-inner-radius)',
@@ -1607,7 +1841,7 @@ export default function DashboardPage() {
                         )}
                       </div>
 
-                      {/* Acciones de gestión secundaria (Ver QR / Editar / Eliminar) */}
+                      {/* Acciones de gestión secundaria (Ver QR para todos; Editar/Eliminar solo A/M) */}
                       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
                         <button
                           type="button"
@@ -1623,34 +1857,43 @@ export default function DashboardPage() {
                         >
                           Ver QR
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditTable(t)}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            fontSize: '0.6875rem',
-                            color: 'var(--bento-text-muted)',
-                            cursor: 'pointer',
-                            textDecoration: 'underline',
-                          }}
-                        >
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingTable(t)}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            fontSize: '0.6875rem',
-                            color: 'var(--bento-danger-text)',
-                            cursor: 'pointer',
-                            textDecoration: 'underline',
-                          }}
-                        >
-                          Eliminar
-                        </button>
+                        {canManage && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingTable({
+                                  ...t,
+                                  createdAt: t.createdAt || '',
+                                })
+                              }
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                fontSize: '0.6875rem',
+                                color: 'var(--bento-text-muted)',
+                                cursor: 'pointer',
+                                textDecoration: 'underline',
+                              }}
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeletingTable(t)}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                fontSize: '0.6875rem',
+                                color: 'var(--bento-danger-text)',
+                                cursor: 'pointer',
+                                textDecoration: 'underline',
+                              }}
+                            >
+                              Eliminar
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1663,7 +1906,7 @@ export default function DashboardPage() {
 
       {/* 3. Lista de Reservas del Día */}
       <section aria-label="Reservas del día">
-        <BentoCard style={{ backgroundColor: 'rgba(255, 255, 255, 0.65)', padding: '24px' }}>
+        <BentoCard style={{ backgroundColor: 'var(--bento-card-bg)', padding: '24px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <h2
@@ -1679,7 +1922,7 @@ export default function DashboardPage() {
               </h2>
               <span
                 style={{
-                  backgroundColor: 'rgba(220, 201, 138, 0.3)',
+                  backgroundColor: 'var(--bento-status-reserved-bg)',
                   color: 'var(--bento-status-reserved-text)',
                   padding: '2px 8px',
                   borderRadius: '12px',
@@ -1696,7 +1939,7 @@ export default function DashboardPage() {
               onClick={() => handleOpenReservation()}
               style={{
                 padding: '6px 12px',
-                backgroundColor: 'rgba(255,255,255,0.8)',
+                backgroundColor: 'var(--bento-card-bg-solid)',
                 color: 'var(--bento-text)',
                 border: '1px solid var(--bento-border)',
                 borderRadius: 'var(--bento-pill-radius)',
@@ -1735,7 +1978,7 @@ export default function DashboardPage() {
                       justifyContent: 'space-between',
                       alignItems: 'center',
                       padding: '12px 16px',
-                      backgroundColor: 'rgba(255,255,255,0.7)',
+                      backgroundColor: 'var(--bento-card-bg-solid)',
                       borderRadius: 'var(--bento-inner-radius)',
                       border: '1px solid var(--bento-border)',
                       flexWrap: 'wrap',
@@ -1755,7 +1998,7 @@ export default function DashboardPage() {
                             fontSize: '0.6875rem',
                             fontWeight: 600,
                             padding: '2px 8px',
-                            backgroundColor: 'rgba(92, 103, 132, 0.1)',
+                            backgroundColor: 'var(--bento-subtle)',
                             color: 'var(--bento-primary)',
                             borderRadius: '4px',
                           }}
@@ -1775,7 +2018,7 @@ export default function DashboardPage() {
                         onClick={() => handleClienteLlego(res.tableId, tableMatch?.label || res.tableId)}
                         style={{
                           padding: '6px 12px',
-                          backgroundColor: 'rgba(255,255,255,0.9)',
+                          backgroundColor: 'var(--bento-card-bg-solid)',
                           color: 'var(--bento-text)',
                           border: '1px solid var(--bento-border)',
                           borderRadius: 'var(--bento-pill-radius)',
@@ -1793,7 +2036,7 @@ export default function DashboardPage() {
                           padding: '6px 12px',
                           backgroundColor: 'transparent',
                           color: 'var(--bento-danger-text)',
-                          border: '1px solid rgba(160, 90, 90, 0.3)',
+                          border: '1px solid var(--bento-status-occupied)',
                           borderRadius: 'var(--bento-pill-radius)',
                           fontSize: '0.75rem',
                           fontWeight: 600,
@@ -1813,7 +2056,7 @@ export default function DashboardPage() {
 
       {/* 4. Brief Operativo y Alertas (asistencia y llamadas) */}
       <section aria-label="Brief operativo y alertas">
-        <BentoCard style={{ backgroundColor: 'rgba(255, 255, 255, 0.65)', padding: '24px' }}>
+        <BentoCard style={{ backgroundColor: 'var(--bento-card-bg)', padding: '24px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
             <h2
               style={{
@@ -1829,7 +2072,6 @@ export default function DashboardPage() {
               <StatusChip tone="warning" label={`${serviceCalls.length} pendientes`} />
             )}
           </div>
-
           {serviceCalls.length === 0 ? (
             <EmptyState
               title="Sin alertas activas"
@@ -1850,7 +2092,7 @@ export default function DashboardPage() {
                       justifyContent: 'space-between',
                       padding: '12px 16px',
                       borderRadius: 'var(--bento-inner-radius)',
-                      background: 'rgba(255,255,255,0.7)',
+                      background: 'var(--bento-card-bg-solid)',
                       border: '1px solid var(--bento-border)',
                       gap: '12px',
                     }}
@@ -1872,8 +2114,8 @@ export default function DashboardPage() {
         </BentoCard>
       </section>
 
-      {/* MODAL: Crear Mesa */}
-      {showCreateTableModal && (
+      {/* MODAL: Crear Mesa Individual (solo A/M) */}
+      {canManage && showCreateTableModal && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1883,7 +2125,7 @@ export default function DashboardPage() {
           style={{
             position: 'fixed',
             inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.3)',
+            backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
             backdropFilter: 'blur(4px)',
             display: 'flex',
             alignItems: 'center',
@@ -1897,21 +2139,21 @@ export default function DashboardPage() {
         >
           <div
             style={{
-              backgroundColor: 'var(--bento-panel-bg)',
-              borderRadius: '2rem',
+              backgroundColor: 'var(--bento-card-bg-solid)',
+              borderRadius: 'var(--bento-card-radius)',
               width: '100%',
               maxWidth: '420px',
               padding: '28px',
-              boxShadow: '0 20px 40px rgba(0,0,0,0.15)',
-              border: '1px solid rgba(255,255,255,0.7)',
+              boxShadow: 'var(--bento-card-shadow)',
+              border: '1px solid var(--bento-border)',
             }}
           >
-            <h3 id="modal-create-table-title" style={{ margin: '0 0 16px 0', fontSize: '1.25rem', fontWeight: 300, color: 'var(--bento-text-strong)' }}>
+            <h3 id="modal-create-table-title" style={{ margin: '0 0 16px 0', fontSize: '1.25rem', fontWeight: 600, color: 'var(--bento-text-strong)' }}>
               Nueva Mesa
             </h3>
 
             {createTableError && (
-              <div role="alert" style={{ color: 'var(--bento-danger-text)', fontSize: '0.8125rem', marginBottom: '12px' }}>
+              <div role="alert" style={{ color: 'var(--bento-status-occupied-text)', fontSize: '0.8125rem', marginBottom: '12px' }}>
                 {createTableError}
               </div>
             )}
@@ -1932,8 +2174,8 @@ export default function DashboardPage() {
                     width: '100%',
                     padding: '10px 14px',
                     borderRadius: '12px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
+                    border: '1px solid var(--bento-border)',
+                    backgroundColor: 'var(--bento-subtle)',
                     fontSize: '0.875rem',
                     boxSizing: 'border-box',
                     outline: 'none',
@@ -1955,8 +2197,8 @@ export default function DashboardPage() {
                     width: '100%',
                     padding: '10px 14px',
                     borderRadius: '12px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
+                    border: '1px solid var(--bento-border)',
+                    backgroundColor: 'var(--bento-subtle)',
                     fontSize: '0.875rem',
                     boxSizing: 'border-box',
                     outline: 'none',
@@ -1976,8 +2218,8 @@ export default function DashboardPage() {
                     width: '100%',
                     padding: '10px 14px',
                     borderRadius: '12px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
+                    border: '1px solid var(--bento-border)',
+                    backgroundColor: 'var(--bento-subtle)',
                     fontSize: '0.875rem',
                     boxSizing: 'border-box',
                     outline: 'none',
@@ -2000,9 +2242,9 @@ export default function DashboardPage() {
                     flex: 1,
                     padding: '10px',
                     borderRadius: '12px',
-                    backgroundColor: 'rgba(255,255,255,0.6)',
+                    backgroundColor: 'var(--bento-card-bg-solid)',
                     color: 'var(--bento-text-secondary)',
-                    border: '1px solid rgba(255,255,255,0.8)',
+                    border: '1px solid var(--bento-border)',
                     fontSize: '0.875rem',
                     fontWeight: 600,
                     cursor: 'pointer',
@@ -2033,192 +2275,71 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* MODAL: Editar Mesa */}
-      {editingTable && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-edit-table-title"
-          ref={editTableModalRef}
-          tabIndex={-1}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.3)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '16px',
+      {/* MODAL: Crear Mesas en Lote (solo A/M) */}
+      {canManage && (
+        <CreateTablesBatchModal
+          open={showBatchCreateModal}
+          existingTables={tableItems}
+          zones={zones}
+          defaultZoneId={zoneFilter !== 'TODAS' ? zoneFilter : zones[0]?.id}
+          onClose={() => setShowBatchCreateModal(false)}
+          onSuccess={async (created) => {
+            showToast(`${created.length} mesa(s) creadas`);
+            await loadAllData({ silent: true });
           }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setEditingTable(null);
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: 'var(--bento-panel-bg)',
-              borderRadius: '2rem',
-              width: '100%',
-              maxWidth: '420px',
-              padding: '28px',
-              boxShadow: '0 20px 40px rgba(0,0,0,0.15)',
-              border: '1px solid rgba(255,255,255,0.7)',
-            }}
-          >
-            <h3 id="modal-edit-table-title" style={{ margin: '0 0 16px 0', fontSize: '1.25rem', fontWeight: 300, color: 'var(--bento-text-strong)' }}>
-              Editar Mesa {editingTable.label}
-            </h3>
-
-            {editTableError && (
-              <div role="alert" style={{ color: 'var(--bento-danger-text)', fontSize: '0.8125rem', marginBottom: '12px' }}>
-                {editTableError}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmitEditTable} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div>
-                <label htmlFor="edit-table-label" style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--bento-text-secondary)', marginBottom: '4px' }}>
-                  Nombre o Identificador
-                </label>
-                <input
-                  id="edit-table-label"
-                  type="text"
-                  value={editTableLabel}
-                  onChange={(e) => setEditTableLabel(e.target.value)}
-                  required
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '12px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
-                    fontSize: '0.875rem',
-                    boxSizing: 'border-box',
-                    outline: 'none',
-                  }}
-                />
-              </div>
-
-              <div>
-                <label htmlFor="edit-table-capacity" style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--bento-text-secondary)', marginBottom: '4px' }}>
-                  Capacidad (Puestos)
-                </label>
-                <input
-                  id="edit-table-capacity"
-                  type="number"
-                  min={1}
-                  value={editTableCapacity}
-                  onChange={(e) => setEditTableCapacity(Number(e.target.value))}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '12px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
-                    fontSize: '0.875rem',
-                    boxSizing: 'border-box',
-                    outline: 'none',
-                  }}
-                />
-              </div>
-
-              <div>
-                <label htmlFor="edit-table-zone" style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--bento-text-secondary)', marginBottom: '4px' }}>
-                  Zona
-                </label>
-                <select
-                  id="edit-table-zone"
-                  value={editTableZoneId}
-                  onChange={(e) => setEditTableZoneId(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '12px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
-                    fontSize: '0.875rem',
-                    boxSizing: 'border-box',
-                    outline: 'none',
-                  }}
-                >
-                  <option value="">(Sin zona asignada)</option>
-                  {zones.map((z) => (
-                    <option key={z.id} value={z.id}>
-                      {z.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="edit-table-status" style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--bento-text-secondary)', marginBottom: '4px' }}>
-                  Estado de la Mesa
-                </label>
-                <select
-                  id="edit-table-status"
-                  value={editTableStatus}
-                  onChange={(e) => setEditTableStatus(e.target.value as TableStatus)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: '12px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
-                    fontSize: '0.875rem',
-                    boxSizing: 'border-box',
-                    outline: 'none',
-                  }}
-                >
-                  <option value="AVAILABLE">Habilitada (Disponible)</option>
-                  <option value="DISABLED">Deshabilitada</option>
-                </select>
-              </div>
-
-              <div style={{ display: 'flex', gap: '12px', marginTop: '12px' }}>
-                <button
-                  type="button"
-                  onClick={() => setEditingTable(null)}
-                  style={{
-                    flex: 1,
-                    padding: '10px',
-                    borderRadius: '12px',
-                    backgroundColor: 'rgba(255,255,255,0.6)',
-                    color: 'var(--bento-text-secondary)',
-                    border: '1px solid rgba(255,255,255,0.8)',
-                    fontSize: '0.875rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingEditTable}
-                  style={{
-                    flex: 1,
-                    padding: '10px',
-                    borderRadius: '12px',
-                    backgroundColor: 'var(--bento-primary)',
-                    color: 'var(--bento-card-bg-solid)',
-                    border: 'none',
-                    fontSize: '0.875rem',
-                    fontWeight: 600,
-                    cursor: submittingEditTable ? 'wait' : 'pointer',
-                  }}
-                >
-                  Guardar Cambios
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        />
       )}
 
-      {/* MODAL: Eliminar Mesa Confirmación */}
-      {deletingTable && (
+      {/* MODAL: Editar Mesa Individual (solo A/M) */}
+      {canManage && (
+        <EditTableModal
+          table={editingTable}
+          zones={zones}
+          onClose={() => setEditingTable(null)}
+          onSuccess={async (updated) => {
+            showToast(`Mesa ${updated.label} actualizada`);
+            await loadAllData({ silent: true });
+          }}
+        />
+      )}
+
+      {/* MODAL: Editar / Renombrar Mesas en Lote (solo A/M) */}
+      {canManage && (
+        <BatchEditModal
+          open={showBatchEditModal}
+          tables={selectedTables}
+          zones={zones}
+          onClose={() => setShowBatchEditModal(false)}
+          onSuccess={async (updated) => {
+            showToast(`${updated.length} mesa(s) actualizadas`);
+            clearSelection();
+            await loadAllData({ silent: true });
+          }}
+        />
+      )}
+
+      {/* MODAL: Eliminar Mesas en Lote (solo A/M) */}
+      {canManage && (
+        <DeleteTablesDialog
+          open={tablesToDelete.length > 0}
+          tablesToDelete={tablesToDelete}
+          occupiedTableIds={activeSessionTableIds}
+          reservedTableIds={todayReservedTableIds}
+          onClose={() => setTablesToDelete([])}
+          onCompleted={async (res) => {
+            await loadAllData({ silent: true });
+            if (res.deleted.length > 0) {
+              showToast(`${res.deleted.length} mesa(s) eliminadas`);
+            }
+            if (res.failed.length === 0) {
+              clearSelection();
+            }
+          }}
+        />
+      )}
+
+      {/* MODAL: Eliminar Mesa Individual (solo A/M) */}
+      {canManage && deletingTable && (
         <div
           role="dialog"
           aria-modal="true"
@@ -2228,7 +2349,7 @@ export default function DashboardPage() {
           style={{
             position: 'fixed',
             inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.3)',
+            backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
             backdropFilter: 'blur(4px)',
             display: 'flex',
             alignItems: 'center',
@@ -2242,24 +2363,24 @@ export default function DashboardPage() {
         >
           <div
             style={{
-              backgroundColor: 'var(--bento-panel-bg)',
-              borderRadius: '2rem',
+              backgroundColor: 'var(--bento-card-bg-solid)',
+              borderRadius: 'var(--bento-card-radius)',
               width: '100%',
               maxWidth: '400px',
               padding: '28px',
-              boxShadow: '0 20px 40px rgba(0,0,0,0.15)',
-              border: '1px solid rgba(255,255,255,0.7)',
+              boxShadow: 'var(--bento-card-shadow)',
+              border: '1px solid var(--bento-border)',
             }}
           >
-            <h3 id="modal-delete-table-title" style={{ margin: '0 0 12px 0', fontSize: '1.25rem', fontWeight: 400, color: 'var(--bento-text-strong)' }}>
-              ¿Eliminar Mesa {deletingTable.label}?
+            <h3 id="modal-delete-table-title" style={{ margin: '0 0 12px 0', fontSize: '1.25rem', fontWeight: 600, color: 'var(--bento-text-strong)' }}>
+              {`¿Eliminar ${formatTableDisplayTitle(deletingTable.label)}?`}
             </h3>
             <p style={{ margin: '0 0 16px 0', fontSize: '0.875rem', color: 'var(--bento-text-secondary)' }}>
-              Esta acción no se puede deshacer. Las mesas con sesión activa no pueden eliminarse.
+              Esta acción no se puede deshacer. Las mesas con sesión activa o reserva vigente no pueden eliminarse.
             </p>
 
             {deleteTableError && (
-              <div role="alert" style={{ color: 'var(--bento-danger-text)', fontSize: '0.8125rem', marginBottom: '12px' }}>
+              <div role="alert" style={{ color: 'var(--bento-status-occupied-text)', fontSize: '0.8125rem', marginBottom: '12px' }}>
                 {deleteTableError}
               </div>
             )}
@@ -2272,9 +2393,9 @@ export default function DashboardPage() {
                   flex: 1,
                   padding: '10px',
                   borderRadius: '12px',
-                  backgroundColor: 'rgba(255,255,255,0.6)',
+                  backgroundColor: 'var(--bento-card-bg-solid)',
                   color: 'var(--bento-text-secondary)',
-                  border: '1px solid rgba(255,255,255,0.8)',
+                  border: '1px solid var(--bento-border)',
                   fontSize: '0.875rem',
                   fontWeight: 600,
                   cursor: 'pointer',
@@ -2290,7 +2411,7 @@ export default function DashboardPage() {
                   flex: 1,
                   padding: '10px',
                   borderRadius: '12px',
-                  backgroundColor: 'var(--bento-danger-text)',
+                  backgroundColor: 'var(--bento-status-occupied-strong)',
                   color: 'var(--bento-card-bg-solid)',
                   border: 'none',
                   fontSize: '0.875rem',
@@ -2305,109 +2426,30 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* MODAL: Ver QR */}
-      {activeTableQr && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-qr-title"
-          ref={qrModalRef}
-          tabIndex={-1}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.3)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '16px',
-          }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setActiveTableQr(null);
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: 'var(--bento-panel-bg)',
-              borderRadius: '2rem',
-              width: '100%',
-              maxWidth: '400px',
-              padding: '28px',
-              boxShadow: '0 20px 40px rgba(0,0,0,0.15)',
-              border: '1px solid rgba(255,255,255,0.7)',
-              textAlign: 'center',
-            }}
-          >
-            <h3 id="modal-qr-title" style={{ margin: '0 0 16px 0', fontSize: '1.25rem', fontWeight: 300, color: 'var(--bento-text-strong)' }}>
-              QR Mesa {activeTableQr.label}
-            </h3>
+      {/* MODAL: Ver / Rotar QR (Rotar QR solo para A/M) */}
+      <QrModal
+        activeTableQr={
+          activeTableQr
+            ? ({
+                ...activeTableQr,
+                createdAt: activeTableQr.createdAt || '',
+              } as TableItem)
+            : null
+        }
+        qrData={qrData}
+        qrLoading={qrLoading}
+        qrError={qrError}
+        canMutate={canManage}
+        onRotateQr={handleRotateQrCode}
+        onClose={() => {
+          setActiveTableQr(null);
+          setQrData(null);
+          setQrError(null);
+        }}
+      />
 
-            {qrError && (
-              <div role="alert" style={{ color: 'var(--bento-danger-text)', fontSize: '0.8125rem', marginBottom: '12px' }}>
-                {qrError}
-              </div>
-            )}
-
-            {qrLoading ? (
-              <div style={{ padding: '24px' }}>
-                <Skeleton height="160px" width="160px" style={{ margin: '0 auto' }} />
-              </div>
-            ) : qrData ? (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px' }}>
-                <img
-                  src={qrData.pngDataUrl}
-                  alt={`QR Mesa ${activeTableQr.label}`}
-                  style={{ width: '180px', height: '180px', borderRadius: '12px', border: '1px solid var(--bento-card-bg-solid)' }}
-                />
-                <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--bento-text-secondary)', wordBreak: 'break-all' }}>
-                  {qrData.url}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => handleRotateQrCode(activeTableQr)}
-                  style={{
-                    padding: '8px 16px',
-                    borderRadius: 'var(--bento-pill-radius)',
-                    backgroundColor: 'var(--bento-primary)',
-                    color: 'var(--bento-card-bg-solid)',
-                    border: '1px solid var(--bento-primary)',
-                    fontSize: '0.8125rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    marginTop: '8px',
-                  }}
-                >
-                  Rotar QR
-                </button>
-              </div>
-            ) : null}
-
-            <button
-              type="button"
-              onClick={() => setActiveTableQr(null)}
-              style={{
-                marginTop: '16px',
-                padding: '8px 16px',
-                borderRadius: '12px',
-                backgroundColor: 'rgba(255,255,255,0.6)',
-                color: 'var(--bento-text-secondary)',
-                border: '1px solid rgba(255,255,255,0.8)',
-                fontSize: '0.8125rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                width: '100%',
-              }}
-            >
-              Cerrar
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: Gestionar Zonas */}
-      {showZonesModal && (
+      {/* MODAL: Gestionar Zonas (solo A/M) */}
+      {canManage && showZonesModal && (
         <div
           role="dialog"
           aria-modal="true"
@@ -2417,7 +2459,7 @@ export default function DashboardPage() {
           style={{
             position: 'fixed',
             inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.3)',
+            backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
             backdropFilter: 'blur(4px)',
             display: 'flex',
             alignItems: 'center',
@@ -2431,19 +2473,19 @@ export default function DashboardPage() {
         >
           <div
             style={{
-              backgroundColor: 'var(--bento-panel-bg)',
-              borderRadius: '2rem',
+              backgroundColor: 'var(--bento-card-bg-solid)',
+              borderRadius: 'var(--bento-card-radius)',
               width: '100%',
               maxWidth: '500px',
               padding: '28px',
-              boxShadow: '0 20px 40px rgba(0,0,0,0.15)',
-              border: '1px solid rgba(255,255,255,0.7)',
+              boxShadow: 'var(--bento-card-shadow)',
+              border: '1px solid var(--bento-border)',
               maxHeight: '90vh',
               overflowY: 'auto',
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h3 id="modal-zones-title" style={{ margin: 0, fontSize: '1.25rem', fontWeight: 300, color: 'var(--bento-text-strong)' }}>
+              <h3 id="modal-zones-title" style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600, color: 'var(--bento-text-strong)' }}>
                 Gestión de Zonas
               </h3>
               <button
@@ -2456,7 +2498,7 @@ export default function DashboardPage() {
             </div>
 
             {zoneActionError && (
-              <div role="alert" style={{ color: 'var(--bento-danger-text)', fontSize: '0.8125rem', marginBottom: '12px' }}>
+              <div role="alert" style={{ color: 'var(--bento-status-occupied-text)', fontSize: '0.8125rem', marginBottom: '12px' }}>
                 {zoneActionError}
               </div>
             )}
@@ -2474,8 +2516,8 @@ export default function DashboardPage() {
                     flex: 2,
                     padding: '8px 12px',
                     borderRadius: '10px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
+                    border: '1px solid var(--bento-border)',
+                    backgroundColor: 'var(--bento-subtle)',
                     fontSize: '0.8125rem',
                     outline: 'none',
                   }}
@@ -2489,8 +2531,8 @@ export default function DashboardPage() {
                     width: '60px',
                     padding: '8px 8px',
                     borderRadius: '10px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
+                    border: '1px solid var(--bento-border)',
+                    backgroundColor: 'var(--bento-subtle)',
                     fontSize: '0.8125rem',
                     outline: 'none',
                   }}
@@ -2519,13 +2561,13 @@ export default function DashboardPage() {
                     Asignar meseros:
                   </span>
                   {availableWaiters.map((w) => {
-                    const isSelected = newZoneStaffIds.includes(w.id);
+                    const isZoneSelected = newZoneStaffIds.includes(w.id);
                     return (
                       <button
                         key={w.id}
                         type="button"
                         onClick={() => {
-                          if (isSelected) {
+                          if (isZoneSelected) {
                             setNewZoneStaffIds(newZoneStaffIds.filter((id) => id !== w.id));
                           } else {
                             setNewZoneStaffIds([...newZoneStaffIds, w.id]);
@@ -2535,13 +2577,13 @@ export default function DashboardPage() {
                           fontSize: '0.6875rem',
                           padding: '2px 8px',
                           borderRadius: 'var(--bento-pill-radius)',
-                          border: isSelected ? '1px solid var(--bento-primary)' : '1px solid rgba(0,0,0,0.1)',
-                          backgroundColor: isSelected ? 'var(--bento-primary)' : 'rgba(255,255,255,0.7)',
-                          color: isSelected ? 'var(--bento-card-bg-solid)' : 'var(--bento-text)',
+                          border: isZoneSelected ? '1px solid var(--bento-primary)' : '1px solid var(--bento-border)',
+                          backgroundColor: isZoneSelected ? 'var(--bento-primary)' : 'var(--bento-card-bg-solid)',
+                          color: isZoneSelected ? 'var(--bento-card-bg-solid)' : 'var(--bento-text)',
                           cursor: 'pointer',
                         }}
                       >
-                        {isSelected ? '✓ ' : '+ '}{w.displayName || w.email}
+                        {isZoneSelected ? '✓ ' : '+ '}{w.displayName || w.email}
                       </button>
                     );
                   })}
@@ -2563,9 +2605,9 @@ export default function DashboardPage() {
                       flexDirection: 'column',
                       gap: '8px',
                       padding: '10px 14px',
-                      backgroundColor: 'rgba(255,255,255,0.65)',
+                      backgroundColor: 'var(--bento-subtle)',
                       borderRadius: '12px',
-                      border: '1px solid rgba(255,255,255,0.8)',
+                      border: '1px solid var(--bento-border)',
                     }}
                   >
                     {isEditing ? (
@@ -2623,13 +2665,13 @@ export default function DashboardPage() {
                               Meseros asignados:
                             </span>
                             {availableWaiters.map((w) => {
-                              const isSelected = editZoneStaffIds.includes(w.id);
+                              const isZoneSelected = editZoneStaffIds.includes(w.id);
                               return (
                                 <button
                                   key={w.id}
                                   type="button"
                                   onClick={() => {
-                                    if (isSelected) {
+                                    if (isZoneSelected) {
                                       setEditZoneStaffIds(editZoneStaffIds.filter((id) => id !== w.id));
                                     } else {
                                       setEditZoneStaffIds([...editZoneStaffIds, w.id]);
@@ -2639,13 +2681,13 @@ export default function DashboardPage() {
                                     fontSize: '0.6875rem',
                                     padding: '2px 8px',
                                     borderRadius: 'var(--bento-pill-radius)',
-                                    border: isSelected ? '1px solid var(--bento-primary)' : '1px solid rgba(0,0,0,0.1)',
-                                    backgroundColor: isSelected ? 'var(--bento-primary)' : 'rgba(255,255,255,0.7)',
-                                    color: isSelected ? 'var(--bento-card-bg-solid)' : 'var(--bento-text)',
+                                    border: isZoneSelected ? '1px solid var(--bento-primary)' : '1px solid var(--bento-border)',
+                                    backgroundColor: isZoneSelected ? 'var(--bento-primary)' : 'var(--bento-card-bg-solid)',
+                                    color: isZoneSelected ? 'var(--bento-card-bg-solid)' : 'var(--bento-text)',
                                     cursor: 'pointer',
                                   }}
                                 >
-                                  {isSelected ? '✓ ' : '+ '}{w.displayName || w.email}
+                                  {isZoneSelected ? '✓ ' : '+ '}{w.displayName || w.email}
                                 </button>
                               );
                             })}
@@ -2674,7 +2716,7 @@ export default function DashboardPage() {
                                       fontSize: '0.6875rem',
                                       padding: '2px 6px',
                                       borderRadius: 'var(--bento-pill-radius)',
-                                      backgroundColor: 'rgba(29, 31, 34, 0.08)',
+                                      backgroundColor: 'var(--bento-card-bg-solid)',
                                       color: 'var(--bento-text)',
                                       fontWeight: 500,
                                     }}
@@ -2743,7 +2785,7 @@ export default function DashboardPage() {
           style={{
             position: 'fixed',
             inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.3)',
+            backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
             backdropFilter: 'blur(4px)',
             display: 'flex',
             alignItems: 'center',
@@ -2757,21 +2799,21 @@ export default function DashboardPage() {
         >
           <div
             style={{
-              backgroundColor: 'var(--bento-panel-bg)',
-              borderRadius: '2rem',
+              backgroundColor: 'var(--bento-card-bg-solid)',
+              borderRadius: 'var(--bento-card-radius)',
               width: '100%',
               maxWidth: '420px',
               padding: '28px',
-              boxShadow: '0 20px 40px rgba(0,0,0,0.15)',
-              border: '1px solid rgba(255,255,255,0.7)',
+              boxShadow: 'var(--bento-card-shadow)',
+              border: '1px solid var(--bento-border)',
             }}
           >
-            <h3 id="modal-reservation-title" style={{ margin: '0 0 16px 0', fontSize: '1.25rem', fontWeight: 300, color: 'var(--bento-text-strong)' }}>
+            <h3 id="modal-reservation-title" style={{ margin: '0 0 16px 0', fontSize: '1.25rem', fontWeight: 600, color: 'var(--bento-text-strong)' }}>
               Nueva Reserva
             </h3>
 
             {reservationError && (
-              <div role="alert" style={{ color: 'var(--bento-danger-text)', fontSize: '0.8125rem', marginBottom: '12px' }}>
+              <div role="alert" style={{ color: 'var(--bento-status-occupied-text)', fontSize: '0.8125rem', marginBottom: '12px' }}>
                 {reservationError}
               </div>
             )}
@@ -2789,8 +2831,8 @@ export default function DashboardPage() {
                     width: '100%',
                     padding: '10px 14px',
                     borderRadius: '12px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
+                    border: '1px solid var(--bento-border)',
+                    backgroundColor: 'var(--bento-subtle)',
                     fontSize: '0.875rem',
                     boxSizing: 'border-box',
                     outline: 'none',
@@ -2819,8 +2861,8 @@ export default function DashboardPage() {
                     width: '100%',
                     padding: '10px 14px',
                     borderRadius: '12px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
+                    border: '1px solid var(--bento-border)',
+                    backgroundColor: 'var(--bento-subtle)',
                     fontSize: '0.875rem',
                     boxSizing: 'border-box',
                     outline: 'none',
@@ -2843,8 +2885,8 @@ export default function DashboardPage() {
                       width: '100%',
                       padding: '10px 14px',
                       borderRadius: '12px',
-                      border: '1px solid var(--bento-card-bg-solid)',
-                      backgroundColor: 'rgba(255,255,255,0.7)',
+                      border: '1px solid var(--bento-border)',
+                      backgroundColor: 'var(--bento-subtle)',
                       fontSize: '0.875rem',
                       boxSizing: 'border-box',
                       outline: 'none',
@@ -2866,8 +2908,8 @@ export default function DashboardPage() {
                       width: '100%',
                       padding: '10px 14px',
                       borderRadius: '12px',
-                      border: '1px solid var(--bento-card-bg-solid)',
-                      backgroundColor: 'rgba(255,255,255,0.7)',
+                      border: '1px solid var(--bento-border)',
+                      backgroundColor: 'var(--bento-subtle)',
                       fontSize: '0.875rem',
                       boxSizing: 'border-box',
                       outline: 'none',
@@ -2889,8 +2931,8 @@ export default function DashboardPage() {
                     width: '100%',
                     padding: '10px 14px',
                     borderRadius: '12px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
+                    border: '1px solid var(--bento-border)',
+                    backgroundColor: 'var(--bento-subtle)',
                     fontSize: '0.875rem',
                     boxSizing: 'border-box',
                     outline: 'none',
@@ -2912,8 +2954,8 @@ export default function DashboardPage() {
                     width: '100%',
                     padding: '10px 14px',
                     borderRadius: '12px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
+                    border: '1px solid var(--bento-border)',
+                    backgroundColor: 'var(--bento-subtle)',
                     fontSize: '0.875rem',
                     boxSizing: 'border-box',
                     outline: 'none',
@@ -2929,9 +2971,9 @@ export default function DashboardPage() {
                     flex: 1,
                     padding: '10px',
                     borderRadius: '12px',
-                    backgroundColor: 'rgba(255,255,255,0.6)',
+                    backgroundColor: 'var(--bento-card-bg-solid)',
                     color: 'var(--bento-text-secondary)',
-                    border: '1px solid rgba(255,255,255,0.8)',
+                    border: '1px solid var(--bento-border)',
                     fontSize: '0.875rem',
                     fontWeight: 600,
                     cursor: 'pointer',
@@ -2970,7 +3012,7 @@ export default function DashboardPage() {
           style={{
             position: 'fixed',
             inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.4)',
+            backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
             backdropFilter: 'blur(4px)',
             display: 'flex',
             alignItems: 'center',
@@ -3010,8 +3052,8 @@ export default function DashboardPage() {
               <div
                 style={{
                   padding: '10px 14px',
-                  backgroundColor: 'rgba(239, 68, 68, 0.1)',
-                  color: 'var(--bento-status-occupied)',
+                  backgroundColor: 'var(--bento-note-item-bg)',
+                  color: 'var(--bento-status-occupied-text)',
                   borderRadius: '8px',
                   fontSize: '0.8125rem',
                 }}
@@ -3040,8 +3082,8 @@ export default function DashboardPage() {
                     width: '100%',
                     padding: '10px 14px',
                     borderRadius: '12px',
-                    border: '1px solid var(--bento-card-bg-solid)',
-                    backgroundColor: 'rgba(255,255,255,0.7)',
+                    border: '1px solid var(--bento-border)',
+                    backgroundColor: 'var(--bento-subtle)',
                     fontSize: '0.875rem',
                     boxSizing: 'border-box',
                     outline: 'none',
@@ -3050,7 +3092,7 @@ export default function DashboardPage() {
                   <option value="">-- Seleccionar mesa libre --</option>
                   {availableMoveTables.map((t) => {
                     const zName = zones.find((z) => z.id === t.zoneId)?.name || 'Sin zona';
-                    const displayLabel = t.label.toLowerCase().startsWith('mesa') ? t.label : `Mesa ${t.label}`;
+                    const displayLabel = formatTableDisplayTitle(t.label);
                     return (
                       <option key={t.tableId} value={t.tableId}>
                         {displayLabel} ({t.capacity || 4} puestos • {zName})
@@ -3069,9 +3111,9 @@ export default function DashboardPage() {
                   flex: 1,
                   padding: '10px',
                   borderRadius: '12px',
-                  backgroundColor: 'rgba(255,255,255,0.6)',
+                  backgroundColor: 'var(--bento-card-bg-solid)',
                   color: 'var(--bento-text-secondary)',
-                  border: '1px solid rgba(255,255,255,0.8)',
+                  border: '1px solid var(--bento-border)',
                   fontSize: '0.875rem',
                   fontWeight: 600,
                   cursor: 'pointer',
@@ -3087,8 +3129,8 @@ export default function DashboardPage() {
                   flex: 1,
                   padding: '10px',
                   borderRadius: '12px',
-                  backgroundColor: !targetMoveTableId || submittingMove ? 'rgba(0,0,0,0.15)' : 'var(--bento-primary)',
-                  color: 'var(--bento-card-bg-solid)',
+                  backgroundColor: !targetMoveTableId || submittingMove ? 'var(--bento-subtle)' : 'var(--bento-primary)',
+                  color: !targetMoveTableId || submittingMove ? 'var(--bento-text-muted)' : 'var(--bento-card-bg-solid)',
                   border: 'none',
                   fontSize: '0.875rem',
                   fontWeight: 600,

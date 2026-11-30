@@ -1,6 +1,6 @@
 export type TenantStatus = 'ACTIVE' | 'SUSPENDED';
 export type UserRole = 'ADMIN' | 'MANAGER' | 'STAFF' | 'CUSTOMER' | 'WAITER' | 'MONITOR' | 'CASHIER';
-export type UserStatus = 'ACTIVE' | 'INVITED' | 'SUSPENDED';
+export type UserStatus = 'ACTIVE' | 'INVITED' | 'SUSPENDED' | 'DISABLED';
 
 export type OperatingMode = 'hybrid' | 'waiter_only';
 export type InvoiceMode = 'simple' | 'dian';
@@ -66,7 +66,7 @@ export interface RegisterTenantRequest {
   slug?: string;
   adminEmail: string;
   adminPassword: string;
-  adminDisplayName: string;
+  adminDisplayName?: string;
 }
 
 export interface RegisterTenantResult {

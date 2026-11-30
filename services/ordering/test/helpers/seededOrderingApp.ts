@@ -7,7 +7,9 @@ import {
   InMemoryServiceCallRepository,
   InMemoryPaymentRepository,
   InMemorySessionServiceAdapter,
+  InMemoryIdentitySettingsAdapter,
 } from '../../src/infrastructure/fakes/InMemoryOrderingAdapters';
+import { InMemoryTransactionCoordinator } from '../../src/infrastructure/fakes/InMemoryTransactionCoordinator';
 import { HttpSessionServiceAdapter } from '../../src/infrastructure/session/HttpSessionServiceAdapter';
 import { config } from '../../src/config';
 
@@ -17,6 +19,8 @@ export const sharedCatalogValidation = new InMemoryCatalogValidationAdapter();
 export const sharedServiceCallRepo = new InMemoryServiceCallRepository();
 export const sharedEventPublisher = new InMemoryEventPublisher();
 export const sharedPaymentRepo = new InMemoryPaymentRepository();
+export const sharedIdentitySettings = new InMemoryIdentitySettingsAdapter();
+export const sharedTxCoordinator = new InMemoryTransactionCoordinator();
 export const sharedSessionService = new InMemorySessionServiceAdapter({
   autoCreateActive: true,
   httpDelegate: new HttpSessionServiceAdapter(config.sessionInternalUrl),
@@ -148,5 +152,7 @@ export function createSeededOrderingTestApp() {
     eventPublisher: sharedEventPublisher,
     paymentRepo: sharedPaymentRepo,
     sessionService: sharedSessionService,
+    identitySettings: sharedIdentitySettings,
+    txCoordinator: sharedTxCoordinator,
   });
 }

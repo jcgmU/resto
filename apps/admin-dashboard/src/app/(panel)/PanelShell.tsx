@@ -4,7 +4,12 @@ import { useRouter, usePathname } from 'next/navigation';
 import { SidebarRail, PageHeader } from '@packages/ui-components';
 import type { SidebarRailItem } from '@packages/ui-components';
 import { ApiClient } from '../../lib/api';
-import { logout } from '../../lib/auth/logout';
+import {
+  getHomeRouteForRole,
+  getUserRole,
+  isRouteAllowedForRole,
+  logout,
+} from '../../lib/auth';
 
 const Svg = ({ children }: { children: React.ReactNode }) => (
   <svg
@@ -102,14 +107,6 @@ const NAV: NavDef[] = [
   },
 ];
 
-const STAFF_FORBIDDEN_PATHS = ['/menu', '/ajustes'];
-const STAFF_FORBIDDEN_NAV_IDS = new Set(['menu', 'ajustes']);
-
-function isStaffForbiddenPath(pathname: string | null | undefined): boolean {
-  if (!pathname) return false;
-  return STAFF_FORBIDDEN_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-}
-
 function activeIdFor(pathname: string | null | undefined): string | undefined {
   if (!pathname) return undefined;
   if (pathname === '/mesas' || pathname.startsWith('/mesas/')) return 'dashboard';
@@ -138,11 +135,7 @@ export default function PanelShell({
   const pathname = usePathname();
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [currentUser, setCurrentUser] = useState<{
-    id?: string;
-    email?: string;
     displayName?: string;
-    role?: string;
-    monitorKind?: string;
   } | null>(null);
 
   useEffect(() => {
@@ -157,32 +150,27 @@ export default function PanelShell({
       return;
     }
 
+    const role = getUserRole(token);
+    if (!isRouteAllowedForRole(pathname || '', role)) {
+      setIsAuthenticated(false);
+      const target = getHomeRouteForRole(role);
+      if (target === '/login' && typeof window !== 'undefined' && window.location) {
+        window.history.pushState({}, '', '/login');
+      }
+      router.replace(target);
+      return;
+    }
+
     try {
       const rawUser = typeof window !== 'undefined' ? localStorage.getItem('resto_user') : null;
       if (rawUser) {
         const u = JSON.parse(rawUser);
-        setCurrentUser(u);
-        const role = String(u.role || '').toUpperCase();
-        if (role === 'WAITER') {
-          router.replace('/terminal-mesero');
-          return;
-        }
-        if (role === 'CASHIER') {
-          router.replace('/terminal-caja');
-          return;
-        }
-        if (role === 'MONITOR') {
-          router.replace('/monitor');
-          return;
-        }
-        if (role === 'STAFF' && isStaffForbiddenPath(pathname)) {
-          setIsAuthenticated(false);
-          router.replace('/kds');
-          return;
-        }
+        setCurrentUser({ displayName: u?.displayName });
+      } else {
+        setCurrentUser(null);
       }
     } catch {
-      // ignore json parse error
+      setCurrentUser(null);
     }
 
     setIsAuthenticated(true);
@@ -193,12 +181,16 @@ export default function PanelShell({
     router.replace('/login');
   };
 
-  if (!isAuthenticated) {
+  const token = ApiClient.token;
+  const role = getUserRole(token);
+  const isAllowed = Boolean(token && isRouteAllowedForRole(pathname || '', role));
+
+  if (!isAuthenticated || !isAllowed) {
     return null;
   }
 
-  const isStaff = String(currentUser?.role || '').toUpperCase() === 'STAFF';
-  const visibleNav = isStaff ? NAV.filter((n) => !STAFF_FORBIDDEN_NAV_IDS.has(n.id)) : NAV;
+  const visibleNav = NAV.filter((n) => isRouteAllowedForRole(n.href, role));
+
   const activeId = activeIdFor(pathname);
   const items: SidebarRailItem[] = visibleNav.map((n) => ({
     id: n.id,
@@ -350,7 +342,7 @@ export default function PanelShell({
                   {currentUser?.displayName || 'Admin'}
                 </p>
                 <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--bento-text-muted)' }}>
-                  Restaurante • {currentUser?.role ? (currentUser.role === 'ADMIN' ? 'Administrador' : currentUser.role) : 'Panel'}
+                  Restaurante • {role ? (role === 'ADMIN' ? 'Administrador' : role) : 'Panel'}
                 </p>
               </div>
             </div>

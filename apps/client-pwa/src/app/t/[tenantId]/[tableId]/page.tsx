@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { PwaApiClient } from '../../../../lib/api';
+import { PwaApiClient, mapPwaErrorMessage } from '../../../../lib/api';
 import { BentoCard, Skeleton } from '@packages/ui-components';
 
 export interface TableLandingPageProps {
@@ -41,7 +41,7 @@ export default function TableLandingPage({ params, searchParams }: TableLandingP
         }
       } catch (err: any) {
         if (isMounted) {
-          setError(err.message || 'Error al conectar con la mesa');
+          setError(mapPwaErrorMessage(err, 'Error al conectar con la mesa'));
         }
       }
     }

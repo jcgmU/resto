@@ -8,18 +8,36 @@ import {
   QrCodeGenerator,
   DomainError,
 } from '@packages/shared-types';
+import {
+  normalizeTableLabel,
+  parseCreateBatchInput,
+  parseUpdateBatchInput,
+  parseDeleteBatchInput,
+  parseTableStatusInput,
+  parseTableCapacityInput,
+} from '../domain/tableBatch';
 
-export const VALID_TABLE_STATUSES = ['AVAILABLE', 'OCCUPIED', 'RESERVED', 'DISABLED'];
+export const VALID_TABLE_STATUSES = ['AVAILABLE', 'DISABLED', 'active', 'inactive'] as const;
 
-export function parseAndValidateTableStatus(status: any): TableStatus | null {
-  if (typeof status !== 'string') return null;
-  const upper = status.trim().toUpperCase();
-  if (VALID_TABLE_STATUSES.includes(upper)) {
-    return upper as TableStatus;
+export function parseAndValidateTableStatus(status: unknown): 'active' | 'inactive' | null {
+  return parseTableStatusInput(status);
+}
+
+async function assertZonesExist(
+  zoneRepo: ZoneRepository | undefined,
+  tenantId: string,
+  zoneIds: Array<string | undefined>
+): Promise<void> {
+  if (!zoneRepo) return;
+  const uniqueIds = Array.from(
+    new Set(zoneIds.filter((z): z is string => typeof z === 'string' && z.length > 0))
+  );
+  for (const zoneId of uniqueIds) {
+    const zone = await zoneRepo.findById(tenantId, zoneId);
+    if (!zone) {
+      throw new DomainError('VALIDATION_ERROR', `Zona ${zoneId} no encontrada`);
+    }
   }
-  if (upper === 'ACTIVE') return 'AVAILABLE';
-  if (upper === 'INACTIVE') return 'DISABLED';
-  return null;
 }
 
 export class CreateTableUseCaseImpl {
@@ -30,55 +48,209 @@ export class CreateTableUseCaseImpl {
 
   async execute(input: {
     tenantId: string;
-    label: string;
-    zoneId?: string;
-    capacity?: number;
+    label: unknown;
+    zoneId?: unknown;
+    capacity?: unknown;
     status?: TableStatus;
   }): Promise<TableDTO> {
-    if (!input.label || typeof input.label !== 'string' || input.label.trim() === '') {
-      throw new DomainError('VALIDATION_ERROR', 'El nombre de la mesa es requerido');
-    }
+    const { label, labelKey } = normalizeTableLabel(input.label);
 
-    if (!input.zoneId || typeof input.zoneId !== 'string' || input.zoneId.trim() === '') {
+    if (typeof input.zoneId !== 'string' || input.zoneId.trim() === '') {
       throw new DomainError('VALIDATION_ERROR', 'El zoneId es obligatorio');
     }
+    const zoneId = input.zoneId.trim();
 
-    if (this.zoneRepo) {
-      const zone = await this.zoneRepo.findById(input.tenantId, input.zoneId.trim());
-      if (!zone) {
-        throw new DomainError('VALIDATION_ERROR', `Zona ${input.zoneId} no encontrada`);
-      }
-    }
+    await assertZonesExist(this.zoneRepo, input.tenantId, [zoneId]);
 
+    let capacity = 4;
     if (input.capacity !== undefined) {
-      if (!Number.isInteger(input.capacity) || input.capacity <= 0) {
-        throw new DomainError('VALIDATION_ERROR', 'La capacidad debe ser un entero positivo');
-      }
+      capacity = parseTableCapacityInput(input.capacity);
     }
 
-    let normalizedStatus: TableStatus = 'AVAILABLE';
+    let lifecycleStatus: 'active' | 'inactive' = 'active';
     if (input.status !== undefined) {
-      const parsed = parseAndValidateTableStatus(input.status);
+      const parsed = parseTableStatusInput(input.status);
       if (!parsed) {
         throw new DomainError('VALIDATION_ERROR', 'Estado de mesa inválido');
       }
-      normalizedStatus = parsed;
+      lifecycleStatus = parsed;
     }
 
-    const tableId = `table-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    const qrKey = crypto.randomBytes(8).toString('hex');
+    const tableId = `table-${crypto.randomUUID()}`;
+    const qrKey = crypto.randomBytes(16).toString('hex');
+    const createdAt = new Date().toISOString();
 
-    const table = {
-      tableId,
+    const created = await this.tableRepo.createMany(input.tenantId, [
+      {
+        tableId,
+        tenantId: input.tenantId,
+        label,
+        labelKey,
+        status: lifecycleStatus,
+        zoneId,
+        capacity,
+        qrKey,
+        createdAt,
+      },
+    ]);
+
+    return created[0];
+  }
+}
+
+export class CreateTablesBatchUseCaseImpl {
+  constructor(
+    private readonly tableRepo: TableRepository,
+    private readonly zoneRepo?: ZoneRepository
+  ) {}
+
+  async execute(input: { tenantId: string; body: unknown }): Promise<{ tables: TableDTO[] }> {
+    const { items, zoneId, capacity, status } = parseCreateBatchInput(input.body);
+    await assertZonesExist(this.zoneRepo, input.tenantId, [zoneId]);
+
+    const createdAt = new Date().toISOString();
+    const resolvedCapacity = capacity ?? 4;
+    const resolvedStatus = status ?? 'active';
+
+    const tablesToCreate = items.map(({ label, labelKey }) => ({
+      tableId: `table-${crypto.randomUUID()}`,
       tenantId: input.tenantId,
-      label: input.label.trim(),
-      status: normalizedStatus,
-      zoneId: input.zoneId.trim(),
-      capacity: input.capacity ?? 4,
-      createdAt: new Date().toISOString(),
-    };
+      label,
+      labelKey,
+      status: resolvedStatus,
+      zoneId,
+      capacity: resolvedCapacity,
+      qrKey: crypto.randomBytes(16).toString('hex'),
+      createdAt,
+    }));
 
-    return this.tableRepo.save(input.tenantId, { ...table, qrKey });
+    const tables = await this.tableRepo.createMany(input.tenantId, tablesToCreate);
+    return { tables };
+  }
+}
+
+export class UpdateTablesBatchUseCaseImpl {
+  constructor(
+    private readonly tableRepo: TableRepository,
+    private readonly zoneRepo?: ZoneRepository
+  ) {}
+
+  async execute(input: { tenantId: string; body: unknown }): Promise<{ tables: TableDTO[] }> {
+    const { updates } = parseUpdateBatchInput(input.body);
+    await assertZonesExist(
+      this.zoneRepo,
+      input.tenantId,
+      updates.map((u) => u.zoneId)
+    );
+    const tables = await this.tableRepo.updateMany(input.tenantId, updates);
+    return { tables };
+  }
+}
+
+export class UpdateSingleTableUseCaseImpl {
+  constructor(
+    private readonly tableRepo: TableRepository,
+    private readonly zoneRepo?: ZoneRepository
+  ) {}
+
+  async execute(input: {
+    tenantId: string;
+    tableId: string;
+    body: unknown;
+  }): Promise<TableDTO> {
+    const rawBody =
+      typeof input.body === 'object' && input.body !== null && !Array.isArray(input.body)
+        ? (input.body as Record<string, unknown>)
+        : {};
+    const { updates } = parseUpdateBatchInput({
+      updates: [{ ...rawBody, tableId: input.tableId }],
+    });
+    await assertZonesExist(
+      this.zoneRepo,
+      input.tenantId,
+      updates.map((u) => u.zoneId)
+    );
+    const tables = await this.tableRepo.updateMany(input.tenantId, updates);
+    return tables[0];
+  }
+}
+
+export class DeleteTablesBatchUseCaseImpl {
+  constructor(private readonly tableRepo: TableRepository) {}
+
+  async execute(input: {
+    tenantId: string;
+    body: unknown;
+  }): Promise<{
+    deleted: string[];
+    failed: Array<{
+      tableId: string;
+      code: 'TABLE_HAS_ACTIVE_SESSION' | 'TABLE_HAS_ACTIVE_RESERVATION' | 'TABLE_NOT_FOUND';
+    }>;
+  }> {
+    const { tableIds } = parseDeleteBatchInput(input.body);
+    const nowIso = new Date().toISOString();
+
+    const items = tableIds.map((tableId) => ({
+      tableId,
+      deletedAt: nowIso,
+      newQrKey: crypto.randomBytes(16).toString('hex'),
+    }));
+
+    const result = await this.tableRepo.softDeleteMany(input.tenantId, items);
+
+    if (result.deleted.length === 0) {
+      throw new DomainError(
+        'TABLES_NOT_DELETABLE',
+        'None of the requested tables could be deleted',
+        {
+          deleted: result.deleted,
+          failed: result.failed,
+        }
+      );
+    }
+
+    return {
+      deleted: result.deleted,
+      failed: result.failed,
+    };
+  }
+}
+
+export class DeleteSingleTableUseCaseImpl {
+  constructor(private readonly tableRepo: TableRepository) {}
+
+  async execute(input: {
+    tenantId: string;
+    tableId: string;
+  }): Promise<{ success: true; message: string }> {
+    const nowIso = new Date().toISOString();
+    const result = await this.tableRepo.softDeleteMany(input.tenantId, [
+      {
+        tableId: input.tableId,
+        deletedAt: nowIso,
+        newQrKey: crypto.randomBytes(16).toString('hex'),
+      },
+    ]);
+
+    if (result.deleted.length === 1) {
+      return { success: true, message: 'Mesa eliminada' };
+    }
+
+    const failure = result.failed[0];
+    if (failure?.code === 'TABLE_HAS_ACTIVE_SESSION') {
+      throw new DomainError(
+        'TABLE_HAS_ACTIVE_SESSION',
+        'No se puede eliminar una mesa con sesión activa'
+      );
+    }
+    if (failure?.code === 'TABLE_HAS_ACTIVE_RESERVATION') {
+      throw new DomainError(
+        'TABLE_HAS_ACTIVE_RESERVATION',
+        'No se puede eliminar una mesa con reservas activas'
+      );
+    }
+    throw new DomainError('TABLE_NOT_FOUND', `Mesa ${input.tableId} no encontrada`);
   }
 }
 
@@ -91,7 +263,7 @@ export class GenerateTableQrUseCaseImpl {
 
   async execute(input: { tenantId: string; tableId: string }): Promise<QrCodeResult> {
     const table = await this.tableRepo.findById(input.tenantId, input.tableId);
-    if (!table) {
+    if (!table || table.status === 'deleted') {
       throw new DomainError('TABLE_NOT_FOUND', `Mesa ${input.tableId} no encontrada`);
     }
 
@@ -109,11 +281,11 @@ export class RotateTableQrKeyUseCaseImpl {
 
   async execute(input: { tenantId: string; tableId: string }): Promise<QrCodeResult> {
     const table = await this.tableRepo.findById(input.tenantId, input.tableId);
-    if (!table) {
+    if (!table || table.status === 'deleted') {
       throw new DomainError('TABLE_NOT_FOUND', `Mesa ${input.tableId} no encontrada`);
     }
 
-    const newKey = `rotated-${crypto.randomBytes(8).toString('hex')}`;
+    const newKey = crypto.randomBytes(16).toString('hex');
     await this.tableRepo.save(input.tenantId, {
       ...table,
       qrKey: newKey,

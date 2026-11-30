@@ -4,12 +4,51 @@ import { OrderUseCases } from '../../application/OrderUseCases';
 export function createOrdersRouter(orderUseCases: OrderUseCases): Router {
   const router = Router();
 
+  // POST /orders/confirm
+  router.post('/confirm', async (req, res, next) => {
+    try {
+      const { tenantId, sessionId, role } = req.auth!;
+      const normalizedRole = (role || 'guest').trim().toLowerCase();
+      if (!['guest', 'admin', 'manager', 'staff', 'waiter'].includes(normalizedRole)) {
+        return res.status(403).json({
+          error: { code: 'FORBIDDEN', message: 'No está autorizado para confirmar pedidos' },
+        });
+      }
+      const tableId = req.body?.tableId;
+
+      const order = await orderUseCases.confirmOrder.execute({
+        tenantId,
+        sessionId: sessionId!,
+        tableId,
+        notes: req.body?.notes,
+        userRole: role,
+      });
+
+      res.status(201).json(order);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.get('/', async (req, res, next) => {
     try {
       const { tenantId, role, sessionId } = req.auth!;
-      const isStaff = role && ['staff', 'manager', 'admin', 'monitor', 'waiter'].includes(role.toLowerCase());
+      const normalizedRole = (role || 'guest').trim().toLowerCase();
+      const canViewTenant = ['staff', 'manager', 'admin', 'monitor', 'waiter'].includes(normalizedRole);
 
-      if (!isStaff) {
+      if (canViewTenant) {
+        const { status, tableId } = req.query;
+        const orders = await orderUseCases.listTenantOrders.execute({
+          tenantId,
+          filter: {
+            status: status as any,
+            tableId: tableId as string,
+          },
+        });
+        return res.json(orders);
+      }
+
+      if (normalizedRole === 'guest') {
         if (!sessionId) {
           return res.status(401).json({
             error: { code: 'SESSION_REQUIRED', message: 'Sesión requerida' },
@@ -22,16 +61,9 @@ export function createOrdersRouter(orderUseCases: OrderUseCases): Router {
         return res.json(orders);
       }
 
-      const { status, tableId } = req.query;
-      const orders = await orderUseCases.listTenantOrders.execute({
-        tenantId,
-        filter: {
-          status: status as any,
-          tableId: tableId as string,
-        },
+      return res.status(403).json({
+        error: { code: 'FORBIDDEN', message: 'Acceso denegado a órdenes' },
       });
-
-      return res.json(orders);
     } catch (err) {
       next(err);
     }
@@ -118,7 +150,7 @@ export function createOrdersRouter(orderUseCases: OrderUseCases): Router {
     }
   });
 
-  router.patch('/:id/cancel', async (req, res, next) => {
+  const handleCancelOrder = async (req: any, res: any, next: any) => {
     try {
       const { tenantId, role } = req.auth!;
       const isAuthorized = role && ['manager', 'admin'].includes(role.toLowerCase());
@@ -139,12 +171,16 @@ export function createOrdersRouter(orderUseCases: OrderUseCases): Router {
     } catch (err) {
       next(err);
     }
-  });
+  };
+
+  router.post('/:id/cancel', handleCancelOrder);
+  router.patch('/:id/cancel', handleCancelOrder);
 
   router.patch('/:id/status', async (req, res, next) => {
     try {
       const { tenantId, role } = req.auth!;
-      const isStaff = role && ['staff', 'manager', 'admin', 'monitor', 'waiter'].includes(role.toLowerCase());
+      const normalizedRole = (role || '').toLowerCase();
+      const isStaff = ['staff', 'manager', 'admin', 'monitor', 'waiter'].includes(normalizedRole);
 
       if (!isStaff) {
         return res.status(403).json({
@@ -161,11 +197,19 @@ export function createOrdersRouter(orderUseCases: OrderUseCases): Router {
         });
       }
 
+      // Q7: solo ADMIN y MANAGER pueden cancelar órdenes por /status -> CANCELLED
+      if (status === 'CANCELLED' && normalizedRole !== 'admin' && normalizedRole !== 'manager') {
+        return res.status(403).json({
+          error: { code: 'FORBIDDEN', message: 'Solo manager o admin pueden cancelar pedidos' },
+        });
+      }
+
       const updated = await orderUseCases.updateOrderStatus.execute({
         tenantId,
         orderId: id,
         status,
         destination,
+        requesterRole: role,
       });
 
       res.json(updated);

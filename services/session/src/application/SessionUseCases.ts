@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { SessionEventPublisherPort } from '../domain/events';
 import {
   OpenSessionRequest,
@@ -10,6 +11,10 @@ import {
   IdentitySettingsPort,
   DomainError,
 } from '@packages/shared-types';
+
+function isTableOpenable(status: string): boolean {
+  return status === 'active' || status === 'AVAILABLE';
+}
 
 export class OpenTableSessionUseCaseImpl {
   constructor(
@@ -31,11 +36,11 @@ export class OpenTableSessionUseCaseImpl {
     }
 
     const table = await this.tableRepo.findById(input.tenantId, input.tableId);
-    if (!table) {
+    if (!table || table.status === 'deleted') {
       throw new DomainError('TABLE_NOT_FOUND', `TABLE_NOT_FOUND: Mesa ${input.tableId} no encontrada`);
     }
 
-    if (table.status === 'DISABLED' || table.status === 'inactive') {
+    if (!isTableOpenable(table.status)) {
       throw new DomainError('TABLE_INACTIVE', `TABLE_INACTIVE: Mesa ${input.tableId} inactiva`);
     }
 
@@ -64,7 +69,7 @@ export class OpenTableSessionUseCaseImpl {
     }
 
     const now = new Date();
-    const sessionId = `session-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const sessionId = `session-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     const candidateSession: TableSessionDTO = {
       sessionId,
       tenantId: input.tenantId,
@@ -158,7 +163,7 @@ export class GetTableSessionUseCaseImpl {
       throw new DomainError('SESSION_NOT_FOUND', `SESSION_NOT_FOUND: Sesión ${input.sessionId} no encontrada`);
     }
 
-    if (input.requester.role === 'guest') {
+    if (input.requester.role.toLowerCase() === 'guest') {
       if (input.requester.sessionId !== session.sessionId) {
         throw new DomainError('FORBIDDEN', 'FORBIDDEN: No autorizado para acceder a esta sesión');
       }
@@ -285,16 +290,16 @@ export class StaffOpenSessionUseCaseImpl {
     }
 
     const table = await this.tableRepo.findById(input.tenantId, input.tableId);
-    if (!table) {
+    if (!table || table.status === 'deleted') {
       throw new DomainError('TABLE_NOT_FOUND', `TABLE_NOT_FOUND: Mesa ${input.tableId} no encontrada`);
     }
 
-    if (table.status === 'DISABLED' || table.status === 'inactive') {
+    if (!isTableOpenable(table.status)) {
       throw new DomainError('TABLE_INACTIVE', `TABLE_INACTIVE: Mesa ${input.tableId} inactiva`);
     }
 
     const now = new Date();
-    const sessionId = `session-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const sessionId = `session-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     const candidateSession: TableSessionDTO = {
       sessionId,
       tenantId: input.tenantId,
@@ -374,11 +379,11 @@ export class MoveTableSessionUseCaseImpl {
     }
 
     const targetTable = await this.tableRepo.findById(tenantId, targetTableId);
-    if (!targetTable) {
+    if (!targetTable || targetTable.status === 'deleted') {
       throw new DomainError('TABLE_NOT_FOUND', `TABLE_NOT_FOUND: Mesa ${targetTableId} no encontrada`);
     }
 
-    if (targetTable.status === 'DISABLED' || targetTable.status === 'inactive') {
+    if (!isTableOpenable(targetTable.status)) {
       throw new DomainError('TABLE_INACTIVE', `TABLE_INACTIVE: Mesa ${targetTableId} inactiva`);
     }
 
@@ -446,5 +451,3 @@ export class MoveTableSessionUseCaseImpl {
     return movedSession;
   }
 }
-
-

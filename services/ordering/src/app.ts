@@ -10,6 +10,10 @@ import { CartUseCases } from './application/CartUseCases';
 import { OrderUseCases } from './application/OrderUseCases';
 import { ServiceCallUseCases } from './application/ServiceCallUseCases';
 import { CheckoutUseCases } from './application/CheckoutUseCases';
+import { TransactionCoordinator } from './application/ports/TransactionCoordinator';
+import { PrismaTransactionCoordinator } from './infrastructure/persistence/PrismaTransactionCoordinator';
+import { InMemoryTransactionCoordinator } from './infrastructure/fakes/InMemoryTransactionCoordinator';
+import { OrderingSessionPort } from './domain/sessionValidation';
 
 import { HttpSessionServiceAdapter } from './infrastructure/session/HttpSessionServiceAdapter';
 import { PrismaOrderRepository } from './infrastructure/persistence/PrismaOrderRepository';
@@ -43,11 +47,12 @@ export interface AppDependencies {
   serviceCallRepo?: ServiceCallRepository;
   eventPublisher?: EventPublisher;
   paymentRepo?: PaymentRepository;
-  sessionService?: SessionServicePort;
+  sessionService?: SessionServicePort | OrderingSessionPort;
   identitySettings?: IdentitySettingsPort;
   invoiceProvider?: InvoiceProvider;
   prisma?: PrismaClient;
   redis?: Redis;
+  txCoordinator?: TransactionCoordinator;
 }
 
 let prismaClient: PrismaClient | null = null;
@@ -135,9 +140,16 @@ export function createOrderingApp(deps?: AppDependencies): Express {
   const identitySettings =
     deps?.identitySettings || new HttpIdentitySettingsAdapter(config.identityInternalUrl);
 
+  const txCoordinator =
+    deps?.txCoordinator ||
+    (prisma ? new PrismaTransactionCoordinator(prisma) : new InMemoryTransactionCoordinator());
+
   const cartUseCases = new CartUseCases(
     cartRepo,
+    paymentRepo,
     sessionService,
+    orderRepo,
+    txCoordinator,
     catalogValidation,
     identitySettings
   );
@@ -146,13 +158,15 @@ export function createOrderingApp(deps?: AppDependencies): Express {
     cartRepo,
     catalogValidation,
     eventPublisher,
+    paymentRepo,
     sessionService,
+    txCoordinator,
     identitySettings
   );
   const serviceCallUseCases = new ServiceCallUseCases(
     serviceCallRepo,
     eventPublisher,
-    sessionService
+    sessionService as SessionServicePort
   );
   const invoiceProvider = deps?.invoiceProvider || new MocaInvoiceProvider();
   const checkoutUseCases = new CheckoutUseCases(
@@ -162,7 +176,10 @@ export function createOrderingApp(deps?: AppDependencies): Express {
     cartRepo,
     serviceCallRepo,
     eventPublisher,
-    invoiceProvider
+    {
+      txCoordinator,
+      invoiceProvider,
+    }
   );
 
   // Protected routes require Gateway headers

@@ -16,7 +16,7 @@ export class RefreshSessionUseCaseImpl implements RefreshSessionUseCase {
   ) {}
 
   async execute(input: { refreshToken: string }): Promise<AuthTokens> {
-    if (!input.refreshToken) {
+    if (!input || !input.refreshToken || typeof input.refreshToken !== 'string') {
       throw new DomainError('INVALID_CREDENTIALS', 'Token de refresco requerido');
     }
 
@@ -30,8 +30,9 @@ export class RefreshSessionUseCaseImpl implements RefreshSessionUseCase {
     });
 
     const user = await this.userRepo.findById(userId);
-    if (!user) {
-      throw new DomainError('INVALID_CREDENTIALS', 'Usuario no encontrado');
+    if (!user || user.status !== 'ACTIVE') {
+      await this.refreshTokenRepo.revokeAllForUser?.(userId);
+      throw new DomainError('INVALID_CREDENTIALS', 'Sesión inválida o usuario inactivo');
     }
 
     const accessToken = this.tokenIssuer.issueAccessToken({
@@ -39,6 +40,7 @@ export class RefreshSessionUseCaseImpl implements RefreshSessionUseCase {
       tenantId: user.tenantId,
       role: user.role,
       email: user.email,
+      displayName: user.displayName || user.email,
     });
 
     return {

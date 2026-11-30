@@ -3,6 +3,11 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BentoCard } from '@packages/ui-components';
 import { ApiClient } from '../../../lib/api';
+import {
+  getHomeRouteForRole,
+  getUserRole,
+  normalizeUserRole,
+} from '../../../lib/auth';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -23,13 +28,17 @@ export default function LoginPage() {
         payload.tenantSlug = tenantSlug.trim();
       }
       const res = await ApiClient.login(payload);
+      const token = res?.data?.tokens?.accessToken ?? ApiClient.token;
       const user = res?.data?.user;
-      const role = user?.role?.toLowerCase();
-      let targetPath = '/menu';
-      if (role === 'waiter') targetPath = '/terminal-mesero';
-      else if (role === 'cashier') targetPath = '/terminal-caja';
-      else if (role === 'monitor') targetPath = '/monitor';
-      else if (role === 'staff') targetPath = '/kds';
+      const role = getUserRole(token) ?? normalizeUserRole(user?.role);
+
+      if (role === 'CUSTOMER') {
+        ApiClient.clearAuth();
+        setError('Tu cuenta no tiene permisos para acceder al panel.');
+        return;
+      }
+
+      const targetPath = role ? getHomeRouteForRole(role) : '/menu';
 
       // Fallback for tests or non-Next environments
       if (typeof window !== 'undefined' && window.location) {

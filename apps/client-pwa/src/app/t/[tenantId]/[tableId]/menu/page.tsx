@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
-import { PwaApiClient, MenuResult } from '../../../../../lib/api';
+import { PwaApiClient, MenuResult, mapPwaErrorMessage } from '../../../../../lib/api';
 import { GuestSessionGuard } from '../../../../../components/GuestSessionGuard';
 import { ProductListCard } from '../../../../../components/ProductListCard';
 import { ProductDetailSheet } from '../../../../../components/ProductDetailSheet';
@@ -47,6 +47,7 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
   const [billError, setBillError] = useState<string | null>(null);
   const [callingWaiter, setCallingWaiter] = useState<boolean>(false);
   const [waiterMessage, setWaiterMessage] = useState<string | null>(null);
+  const [waiterError, setWaiterError] = useState<string | null>(null);
 
   useEffect(() => {
     if (PwaApiClient.session?.status === 'billRequested') {
@@ -165,6 +166,13 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
     };
   }, [refreshCart]);
 
+  const handleCartMutationError = useCallback((err: any, fallback: string) => {
+    if (err?.code === 'SESSION_NOT_ORDERABLE') {
+      setBillRequested(true);
+    }
+    setCartError(mapPwaErrorMessage(err, fallback));
+  }, []);
+
   const handleUpdateQuantity = async (cartItemId: string, quantity: number) => {
     if (quantity <= 0) {
       await handleRemoveItem(cartItemId);
@@ -175,7 +183,7 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
       const updatedCart = await PwaApiClient.updateCartItemQuantity(cartItemId, quantity);
       setCart(updatedCart);
     } catch (err: any) {
-      setCartError(err.message || 'Error al actualizar cantidad');
+      handleCartMutationError(err, 'Error al actualizar cantidad');
     }
   };
 
@@ -185,7 +193,7 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
       const updatedCart = await PwaApiClient.removeCartItem(cartItemId);
       setCart(updatedCart);
     } catch (err: any) {
-      setCartError(err.message || 'Error al eliminar item');
+      handleCartMutationError(err, 'Error al eliminar item');
     }
   };
 
@@ -197,6 +205,7 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
   const handleCallWaiter = async (customNote?: string) => {
     try {
       setCallingWaiter(true);
+      setWaiterError(null);
       await PwaApiClient.createServiceCall({
         type: 'WAITER_CALL',
         tableId: params.tableId,
@@ -208,7 +217,8 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
         setWaiterMessage('Mesero avisado. En breve se acercará a tu mesa');
       }
     } catch (err: any) {
-      setWaiterMessage('Error al avisar al mesero. Por favor intenta de nuevo.');
+      setWaiterMessage(null);
+      setWaiterError(mapPwaErrorMessage(err, 'Error al avisar al mesero. Por favor intenta de nuevo.'));
     } finally {
       setCallingWaiter(false);
     }
@@ -239,12 +249,7 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
       });
       setCart(updatedCart);
     } catch (err: any) {
-      if (err.status === 409 || err.code === 'SESSION_NOT_ORDERABLE') {
-        setBillRequested(true);
-        setCartError('La cuenta ya fue solicitada y no se pueden agregar más pedidos.');
-      } else {
-        setCartError(err.message || 'Error al agregar item');
-      }
+      handleCartMutationError(err, 'Error al agregar item');
     }
   };
 
@@ -267,12 +272,7 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
       await refreshCart();
       await refreshOrders();
     } catch (err: any) {
-      if (err.status === 409 || err.code === 'SESSION_NOT_ORDERABLE') {
-        setBillRequested(true);
-        setCartError('La cuenta ya fue solicitada y no se pueden agregar más pedidos.');
-      } else {
-        setCartError(err.message || 'Error al confirmar pedido');
-      }
+      handleCartMutationError(err, 'Error al confirmar pedido');
     } finally {
       setIsConfirming(false);
     }
@@ -289,7 +289,7 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
       }).catch(() => {});
       setBillRequested(true);
     } catch (err: any) {
-      setBillError(err.message || 'Error al solicitar la cuenta. Por favor, reintenta.');
+      setBillError(mapPwaErrorMessage(err, 'Error al solicitar la cuenta. Por favor, reintenta.'));
     } finally {
       setRequestingBill(false);
     }
@@ -491,6 +491,27 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
           >
             <StatusChip label="Mesero avisado" tone="ok" />
             <span>{waiterMessage}</span>
+          </div>
+        )}
+
+        {waiterError && (
+          <div
+            role="alert"
+            data-testid="waiter-error-banner"
+            style={{
+              width: '100%',
+              boxSizing: 'border-box',
+              padding: 'var(--bento-spacing-sm, 8px) var(--bento-spacing-md, 16px)',
+              borderRadius: 'var(--bento-card-radius)',
+              backgroundColor: 'var(--bento-card-bg-solid)',
+              border: '1px solid var(--bento-destructive)',
+              color: 'var(--bento-destructive)',
+              fontWeight: 600,
+              textAlign: 'center',
+              fontFamily: 'var(--bento-font-body)',
+            }}
+          >
+            {waiterError}
           </div>
         )}
 

@@ -1,9 +1,18 @@
 import express, { Request, Response, NextFunction } from 'express';
-import { DomainError, TenantRepository, UserRepository, RefreshTokenRepository, PasswordHasher, TokenIssuer } from '@packages/shared-types';
+import {
+  DomainError,
+  TenantRepository,
+  UserRepository,
+  RefreshTokenRepository,
+  PasswordHasher,
+  TokenIssuer,
+} from '@packages/shared-types';
 import { RegisterTenantUseCaseImpl } from './application/RegisterTenant';
 import { LoginUseCaseImpl } from './application/Login';
 import { RefreshSessionUseCaseImpl } from './application/RefreshSession';
 import { InviteUserUseCaseImpl } from './application/InviteUser';
+import { ManageTeamUseCaseImpl } from './application/ManageTeam';
+import { ChangePasswordUseCaseImpl } from './application/ChangePassword';
 import { BcryptPasswordHasher } from './infrastructure/security/BcryptPasswordHasher';
 import { JwtTokenIssuer } from './infrastructure/security/JwtTokenIssuer';
 import { PrismaClient } from './generated/client';
@@ -27,6 +36,12 @@ function getPrisma(): PrismaClient {
     prismaClient = new PrismaClient();
   }
   return prismaClient;
+}
+
+const FULL_SETTINGS_ROLES = ['ADMIN', 'MANAGER', 'STAFF', 'WAITER', 'CASHIER', 'MONITOR'];
+
+function getNormalizedRole(req: Request): string {
+  return ((req.headers['x-user-role'] as string) || '').toUpperCase();
 }
 
 export function createIdentityApp(deps?: IdentityAppDeps): express.Application {
@@ -65,6 +80,8 @@ export function createIdentityApp(deps?: IdentityAppDeps): express.Application {
   );
 
   const inviteUser = new InviteUserUseCaseImpl(userRepo, sharedPasswordHasher);
+  const manageTeam = new ManageTeamUseCaseImpl(userRepo, refreshTokenRepo, sharedPasswordHasher);
+  const changePassword = new ChangePasswordUseCaseImpl(userRepo, refreshTokenRepo, sharedPasswordHasher);
 
   // Health
   app.get('/health', async (_req: Request, res: Response) => {
@@ -124,6 +141,40 @@ export function createIdentityApp(deps?: IdentityAppDeps): express.Application {
     }
   });
 
+  app.post('/auth/change-password', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const role = getNormalizedRole(req);
+      if (role === 'GUEST') {
+        return res.status(403).json({
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Permiso denegado',
+          },
+        });
+      }
+
+      const userId = (req.headers['x-user-id'] as string) || req.body?.userId;
+      if (!userId) {
+        return res.status(401).json({
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Cabeceras de identidad requeridas',
+          },
+        });
+      }
+
+      await changePassword.execute({
+        userId,
+        currentPassword: req.body?.currentPassword,
+        newPassword: req.body?.newPassword,
+      });
+
+      res.status(200).json({ message: 'Contraseña actualizada exitosamente' });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // Identity routes
   app.get('/identity/me', async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -158,7 +209,7 @@ export function createIdentityApp(deps?: IdentityAppDeps): express.Application {
   app.get('/identity/users', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const tenantId = req.headers['x-tenant-id'] as string;
-      const role = ((req.headers['x-user-role'] as string) || '').toUpperCase();
+      const role = getNormalizedRole(req);
 
       if (!tenantId) {
         return res.status(401).json({
@@ -178,7 +229,7 @@ export function createIdentityApp(deps?: IdentityAppDeps): express.Application {
         });
       }
 
-      const users = await userRepo.listByTenant(tenantId);
+      const users = await manageTeam.listUsers(tenantId);
       res.status(200).json(users);
     } catch (err) {
       next(err);
@@ -188,7 +239,7 @@ export function createIdentityApp(deps?: IdentityAppDeps): express.Application {
   app.post('/identity/users', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const tenantId = req.headers['x-tenant-id'] as string;
-      const role = ((req.headers['x-user-role'] as string) || '').toUpperCase();
+      const role = getNormalizedRole(req);
 
       if (!tenantId) {
         return res.status(401).json({
@@ -208,16 +259,166 @@ export function createIdentityApp(deps?: IdentityAppDeps): express.Application {
         });
       }
 
+      const body = req.body || {};
       const invited = await inviteUser.execute({
         tenantId,
-        email: req.body.email,
-        displayName: req.body.displayName,
-        role: req.body.role || 'STAFF',
-        password: req.body.password,
-        monitorKind: req.body.monitorKind,
+        email: body.email,
+        displayName: body.displayName,
+        password: body.password,
+        role: body.role || 'STAFF',
+        monitorKind: body.monitorKind,
       });
 
       res.status(201).json(invited);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/identity/users/:id', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const tenantId = req.headers['x-tenant-id'] as string;
+      const role = getNormalizedRole(req);
+      const userId = req.headers['x-user-id'] as string;
+
+      if (!tenantId) {
+        return res.status(401).json({
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Cabeceras de identidad requeridas',
+          },
+        });
+      }
+
+      if (role !== 'ADMIN') {
+        return res.status(403).json({
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Permiso denegado. Se requiere rol ADMIN',
+          },
+        });
+      }
+
+      const body = req.body || {};
+      const updated = await manageTeam.updateUser({
+        tenantId,
+        currentUserId: userId,
+        targetUserId: req.params.id,
+        displayName: body.displayName,
+        role: body.role,
+        monitorKind: body.monitorKind,
+      });
+
+      res.status(200).json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/identity/users/:id/disable', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const tenantId = req.headers['x-tenant-id'] as string;
+      const role = getNormalizedRole(req);
+      const userId = req.headers['x-user-id'] as string;
+
+      if (!tenantId) {
+        return res.status(401).json({
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Cabeceras de identidad requeridas',
+          },
+        });
+      }
+
+      if (role !== 'ADMIN') {
+        return res.status(403).json({
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Permiso denegado. Se requiere rol ADMIN',
+          },
+        });
+      }
+
+      const disabled = await manageTeam.setStatus({
+        tenantId,
+        currentUserId: userId,
+        targetUserId: req.params.id,
+        status: 'DISABLED',
+      });
+
+      res.status(200).json(disabled);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/identity/users/:id/enable', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const tenantId = req.headers['x-tenant-id'] as string;
+      const role = getNormalizedRole(req);
+      const userId = req.headers['x-user-id'] as string;
+
+      if (!tenantId) {
+        return res.status(401).json({
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Cabeceras de identidad requeridas',
+          },
+        });
+      }
+
+      if (role !== 'ADMIN') {
+        return res.status(403).json({
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Permiso denegado. Se requiere rol ADMIN',
+          },
+        });
+      }
+
+      const enabled = await manageTeam.setStatus({
+        tenantId,
+        currentUserId: userId,
+        targetUserId: req.params.id,
+        status: 'ACTIVE',
+      });
+
+      res.status(200).json(enabled);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/identity/users/:id/reset-password', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const tenantId = req.headers['x-tenant-id'] as string;
+      const role = getNormalizedRole(req);
+
+      if (!tenantId) {
+        return res.status(401).json({
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Cabeceras de identidad requeridas',
+          },
+        });
+      }
+
+      if (role !== 'ADMIN') {
+        return res.status(403).json({
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Permiso denegado. Se requiere rol ADMIN',
+          },
+        });
+      }
+
+      const result = await manageTeam.resetPassword({
+        tenantId,
+        targetUserId: req.params.id,
+        newPassword: req.body?.password,
+      });
+
+      res.status(200).json(result);
     } catch (err) {
       next(err);
     }
@@ -258,8 +459,8 @@ export function createIdentityApp(deps?: IdentityAppDeps): express.Application {
         });
       }
 
-      const role = (req.headers['x-user-role'] as string || '').toUpperCase();
-      const isStaff = ['ADMIN', 'MANAGER', 'STAFF', 'WAITER', 'CASHIER'].includes(role);
+      const role = getNormalizedRole(req);
+      const isStaff = FULL_SETTINGS_ROLES.includes(role);
 
       if (isStaff) {
         return res.status(200).json({
@@ -302,7 +503,7 @@ export function createIdentityApp(deps?: IdentityAppDeps): express.Application {
         });
       }
 
-      const role = (req.headers['x-user-role'] as string || '').toUpperCase();
+      const role = getNormalizedRole(req);
       if (role !== 'ADMIN' && role !== 'MANAGER') {
         return res.status(403).json({
           error: {
@@ -423,7 +624,6 @@ export function createIdentityApp(deps?: IdentityAppDeps): express.Application {
       next(err);
     }
   });
-
 
   // Error middleware
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {

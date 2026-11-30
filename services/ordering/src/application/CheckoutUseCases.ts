@@ -11,7 +11,9 @@ import {
   PaymentDTO,
 } from '@packages/shared-types';
 import { GetBill } from './GetBill';
-import { ConfirmCheckout } from './ConfirmCheckout';
+import { ConfirmCheckout, ConfirmCheckoutOptions } from './ConfirmCheckout';
+import { TransactionCoordinator } from './ports/TransactionCoordinator';
+import { OrderingSessionPort } from '../domain/sessionValidation';
 
 export class CheckoutUseCases {
   public readonly getBill: GetBillUseCase;
@@ -19,16 +21,33 @@ export class CheckoutUseCases {
   public readonly retryInvoice?: {
     execute: (input: { tenantId: string; sessionId: string; customer?: any }) => Promise<PaymentDTO>;
   };
+  private readonly txCoordinator?: TransactionCoordinator;
+  private readonly invoiceProvider?: InvoiceProvider;
 
   constructor(
     private readonly orderRepo: OrderRepository,
     private readonly paymentRepo: PaymentRepository,
-    private readonly sessionService: SessionServicePort,
+    private readonly sessionService: SessionServicePort | OrderingSessionPort,
     private readonly cartRepo: CartRepository,
     private readonly serviceCallRepo: ServiceCallRepository,
     private readonly eventPublisher?: EventPublisher,
-    private readonly invoiceProvider?: InvoiceProvider
+    txCoordinatorOrOptions?: TransactionCoordinator | ConfirmCheckoutOptions,
+    invoiceProvider?: InvoiceProvider
   ) {
+    if (
+      txCoordinatorOrOptions &&
+      typeof (txCoordinatorOrOptions as TransactionCoordinator).runInSessionLock === 'function'
+    ) {
+      this.txCoordinator = txCoordinatorOrOptions as TransactionCoordinator;
+      this.invoiceProvider = invoiceProvider;
+    } else if (txCoordinatorOrOptions && typeof txCoordinatorOrOptions === 'object') {
+      const opts = txCoordinatorOrOptions as ConfirmCheckoutOptions;
+      this.txCoordinator = opts.txCoordinator;
+      this.invoiceProvider = opts.invoiceProvider ?? invoiceProvider;
+    } else {
+      this.invoiceProvider = invoiceProvider;
+    }
+
     this.getBill = new GetBill(this.orderRepo, this.paymentRepo);
     this.confirmCheckout = new ConfirmCheckout(
       this.orderRepo,
@@ -37,7 +56,10 @@ export class CheckoutUseCases {
       this.cartRepo,
       this.serviceCallRepo,
       this.eventPublisher,
-      this.invoiceProvider
+      {
+        txCoordinator: this.txCoordinator,
+        invoiceProvider: this.invoiceProvider,
+      }
     );
 
     if (this.invoiceProvider) {
@@ -58,6 +80,10 @@ export class CheckoutUseCases {
             }))
           );
 
+          let invoiceStatus: PaymentDTO['invoiceStatus'] = payment.invoiceStatus;
+          let invoiceRef = payment.invoiceRef;
+          let invoiceError = payment.invoiceError;
+
           try {
             const invoiceRes = await this.invoiceProvider!.issue({
               tenantId: input.tenantId,
@@ -67,15 +93,26 @@ export class CheckoutUseCases {
               items: itemsPayload,
             });
 
-            payment.invoiceStatus = invoiceRes.status;
-            payment.invoiceRef = invoiceRes.ref;
-            payment.invoiceError = invoiceRes.error;
+            invoiceStatus = invoiceRes.status;
+            invoiceRef = invoiceRes.ref;
+            invoiceError = invoiceRes.error;
           } catch (err: any) {
-            payment.invoiceStatus = 'error';
-            payment.invoiceError = err?.message || 'Error en reintento de emisión';
+            invoiceStatus = 'error';
+            invoiceError = err?.message || 'Error en reintento de emisión';
           }
 
-          return this.paymentRepo.save(input.tenantId, payment);
+          if (typeof (this.paymentRepo as any).updateInvoiceStatus === 'function') {
+            return (this.paymentRepo as any).updateInvoiceStatus(input.tenantId, payment.id, {
+              invoiceStatus,
+              invoiceRef,
+              invoiceError,
+            });
+          }
+
+          payment.invoiceStatus = invoiceStatus;
+          payment.invoiceRef = invoiceRef;
+          payment.invoiceError = invoiceError;
+          return payment;
         },
       };
     }

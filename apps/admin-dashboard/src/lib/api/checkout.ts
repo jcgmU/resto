@@ -62,14 +62,21 @@ export async function fetchActiveSessions(): Promise<TableSessionDTO[]> {
 export async function fetchTables(): Promise<TableDTO[]> {
   const res = await ApiClient.request('/v1/tables');
   const payload = res?.data ?? res;
-  if (Array.isArray(payload)) return payload;
-  if (payload && Array.isArray(payload.tables)) return payload.tables;
-  if (payload && Array.isArray(payload.data)) return payload.data;
-  return [];
+  let list: TableDTO[] = [];
+  if (Array.isArray(payload)) list = payload;
+  else if (payload && Array.isArray(payload.tables)) list = payload.tables;
+  else if (payload && Array.isArray(payload.data)) list = payload.data;
+  return list.filter((t) => t && t.lifecycle !== 'deleted' && t.status !== 'deleted');
 }
 
-export async function fetchSessionBill(sessionId: string): Promise<BillDTO> {
-  const res = await ApiClient.request(`/v1/checkout/${sessionId}`);
+export async function fetchSessionBill(
+  sessionId: string,
+  options?: { signal?: AbortSignal }
+): Promise<BillDTO> {
+  const res = await ApiClient.request(
+    `/v1/checkout/${sessionId}`,
+    options?.signal ? { signal: options.signal } : undefined
+  );
   const payload = res?.data ?? res;
   if (payload && typeof payload === 'object' && 'bill' in payload && payload.bill) {
     return payload.bill as BillDTO;

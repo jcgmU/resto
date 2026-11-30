@@ -168,7 +168,7 @@ export function createSessionsRouter(deps: {
   router.patch('/:id/close', requireStaffRole(['staff', 'manager', 'admin', 'waiter', 'cashier']), handleClose);
   router.post('/:id/close', requireStaffRole(['staff', 'manager', 'admin', 'waiter', 'cashier']), handleClose);
 
-  // POST /sessions/:id/move y POST /sessions/move -> staff (ADMIN, MANAGER, STAFF, WAITER, CASHIER)
+  // POST /sessions/:id/move y POST /sessions/move -> staff (ADMIN, MANAGER, STAFF, WAITER)
   const handleMove = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const tenantId = (req.headers['x-tenant-id'] as string) || req.body?.tenantId;
@@ -191,8 +191,8 @@ export function createSessionsRouter(deps: {
     }
   };
 
-  router.post('/:id/move', requireStaffRole(['staff', 'manager', 'admin', 'waiter', 'cashier']), handleMove);
-  router.post('/move', requireStaffRole(['staff', 'manager', 'admin', 'waiter', 'cashier']), handleMove);
+  router.post('/:id/move', requireStaffRole(['staff', 'manager', 'admin', 'waiter']), handleMove);
+  router.post('/move', requireStaffRole(['staff', 'manager', 'admin', 'waiter']), handleMove);
 
   // GET /sessions -> staff
   router.get(

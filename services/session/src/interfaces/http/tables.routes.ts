@@ -2,16 +2,22 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { requireStaffRole } from './middleware/requireStaffRole';
 import {
   CreateTableUseCaseImpl,
+  CreateTablesBatchUseCaseImpl,
+  UpdateTablesBatchUseCaseImpl,
+  UpdateSingleTableUseCaseImpl,
+  DeleteTablesBatchUseCaseImpl,
+  DeleteSingleTableUseCaseImpl,
   GenerateTableQrUseCaseImpl,
   RotateTableQrKeyUseCaseImpl,
-  parseAndValidateTableStatus,
 } from '../../application/TableUseCases';
 import {
+  TableDTO,
+  TableEffectiveStatus,
+  TableLifecycle,
   TableRepository,
   TableSessionRepository,
   ZoneRepository,
   ReservationRepository,
-  TableStatus,
 } from '@packages/shared-types';
 
 function isToday(isoDateString: string): boolean {
@@ -33,9 +39,49 @@ function isToday(isoDateString: string): boolean {
   }
 }
 
+function deriveLifecycle(rawStatus: string | undefined): TableLifecycle {
+  const normalized = (rawStatus || '').trim();
+  const upper = normalized.toUpperCase();
+  if (normalized === 'deleted' || upper === 'DELETED') return 'deleted';
+  if (normalized === 'inactive' || upper === 'INACTIVE' || upper === 'DISABLED') return 'inactive';
+  return 'active';
+}
+
+function formatTableResponse(
+  table: TableDTO,
+  occupiedTableIds: Set<string>,
+  todayReservedTableIds: Set<string>
+): TableDTO & { status: TableEffectiveStatus; lifecycle: TableLifecycle; capacity: number } {
+  const lifecycle = deriveLifecycle(table.lifecycle ?? table.status);
+  const rawUpper = (table.status || '').toUpperCase();
+
+  let status: TableEffectiveStatus;
+  if (lifecycle === 'inactive') {
+    status = 'DISABLED';
+  } else if (occupiedTableIds.has(table.tableId) || rawUpper === 'OCCUPIED') {
+    status = 'OCCUPIED';
+  } else if (todayReservedTableIds.has(table.tableId) || rawUpper === 'RESERVED') {
+    status = 'RESERVED';
+  } else {
+    status = 'AVAILABLE';
+  }
+
+  return {
+    ...table,
+    status,
+    lifecycle,
+    capacity: table.capacity ?? 4,
+  };
+}
+
 export function createTablesRouter(deps: {
   tableRepo: TableRepository;
   createTableUseCase: CreateTableUseCaseImpl;
+  createTablesBatchUseCase?: CreateTablesBatchUseCaseImpl;
+  updateTablesBatchUseCase?: UpdateTablesBatchUseCaseImpl;
+  updateSingleTableUseCase?: UpdateSingleTableUseCaseImpl;
+  deleteTablesBatchUseCase?: DeleteTablesBatchUseCaseImpl;
+  deleteSingleTableUseCase?: DeleteSingleTableUseCaseImpl;
   generateTableQrUseCase: GenerateTableQrUseCaseImpl;
   rotateTableQrKeyUseCase: RotateTableQrKeyUseCaseImpl;
   sessionRepo?: TableSessionRepository;
@@ -53,117 +99,133 @@ export function createTablesRouter(deps: {
     reservationRepo,
   } = deps;
 
-  // POST /tables -> staff (admin/manager)
+  const createTablesBatchUseCase =
+    deps.createTablesBatchUseCase ?? new CreateTablesBatchUseCaseImpl(tableRepo, zoneRepo);
+  const updateTablesBatchUseCase =
+    deps.updateTablesBatchUseCase ?? new UpdateTablesBatchUseCaseImpl(tableRepo, zoneRepo);
+  const updateSingleTableUseCase =
+    deps.updateSingleTableUseCase ?? new UpdateSingleTableUseCaseImpl(tableRepo, zoneRepo);
+  const deleteTablesBatchUseCase =
+    deps.deleteTablesBatchUseCase ?? new DeleteTablesBatchUseCaseImpl(tableRepo);
+  const deleteSingleTableUseCase =
+    deps.deleteSingleTableUseCase ?? new DeleteSingleTableUseCaseImpl(tableRepo);
+
+  async function enrichTables(tenantId: string, tables: TableDTO[]) {
+    const liveTables = tables.filter((t) => deriveLifecycle(t.lifecycle ?? t.status) !== 'deleted');
+    if (liveTables.length === 0) return [];
+
+    let todayReservedTableIds = new Set<string>();
+    if (reservationRepo) {
+      const reservations = await reservationRepo.listByTenant(tenantId, { status: 'active' });
+      todayReservedTableIds = new Set(
+        reservations.filter((r) => isToday(r.reservedFor)).map((r) => r.tableId)
+      );
+    }
+
+    const occupiedTableIds = new Set<string>();
+    if (sessionRepo) {
+      const activeChecks = await Promise.all(
+        liveTables.map(async (table) => {
+          const activeSession = await sessionRepo.findActiveByTable(tenantId, table.tableId);
+          return { tableId: table.tableId, isActive: Boolean(activeSession) };
+        })
+      );
+      for (const check of activeChecks) {
+        if (check.isActive) {
+          occupiedTableIds.add(check.tableId);
+        }
+      }
+    }
+
+    return liveTables.map((t) => formatTableResponse(t, occupiedTableIds, todayReservedTableIds));
+  }
+
+  // POST /tables/batch/delete -> admin/manager (declarada ANTES de /:tableId)
   router.post(
-    '/',
+    '/batch/delete',
     requireStaffRole(['admin', 'manager']),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const tenantId = req.headers['x-tenant-id'] as string;
-        const { label, zoneId, capacity, status } = req.body;
-
-        if (!zoneId || typeof zoneId !== 'string' || zoneId.trim() === '') {
-          return res.status(400).json({
-            error: { code: 'VALIDATION_ERROR', message: 'El zoneId es obligatorio' },
-          });
-        }
-
-        if (zoneRepo) {
-          const zone = await zoneRepo.findById(tenantId, zoneId.trim());
-          if (!zone) {
-            return res.status(400).json({
-              error: { code: 'VALIDATION_ERROR', message: `Zona ${zoneId} no encontrada` },
-            });
-          }
-        }
-
-        if (capacity !== undefined) {
-          if (!Number.isInteger(capacity) || capacity <= 0) {
-            return res.status(400).json({
-              error: { code: 'VALIDATION_ERROR', message: 'La capacidad debe ser un entero positivo' },
-            });
-          }
-        }
-
-        let normalizedStatus: TableStatus | undefined;
-        if (status !== undefined) {
-          const parsed = parseAndValidateTableStatus(status);
-          if (!parsed) {
-            return res.status(400).json({
-              error: { code: 'VALIDATION_ERROR', message: 'Estado de mesa inválido' },
-            });
-          }
-          normalizedStatus = parsed;
-        }
-
-        const result = await createTableUseCase.execute({
+        const result = await deleteTablesBatchUseCase.execute({
           tenantId,
-          label,
-          zoneId: zoneId.trim(),
-          capacity,
-          status: normalizedStatus,
+          body: req.body,
         });
-        res.status(201).json(result);
+        res.status(200).json(result);
       } catch (err) {
         next(err);
       }
     }
   );
 
-  // GET /tables -> staff
+  // POST /tables/batch -> admin/manager (declarada ANTES de /:tableId)
+  router.post(
+    '/batch',
+    requireStaffRole(['admin', 'manager']),
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const tenantId = req.headers['x-tenant-id'] as string;
+        const result = await createTablesBatchUseCase.execute({
+          tenantId,
+          body: req.body,
+        });
+        const tables = result.tables.map((t) => formatTableResponse(t, new Set(), new Set()));
+        res.status(201).json({ tables });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // PATCH /tables/batch -> admin/manager (declarada ANTES de /:tableId)
+  router.patch(
+    '/batch',
+    requireStaffRole(['admin', 'manager']),
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const tenantId = req.headers['x-tenant-id'] as string;
+        const result = await updateTablesBatchUseCase.execute({
+          tenantId,
+          body: req.body,
+        });
+        const tables = await enrichTables(tenantId, result.tables);
+        res.status(200).json({ tables });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /tables -> admin/manager
+  router.post(
+    '/',
+    requireStaffRole(['admin', 'manager']),
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const tenantId = req.headers['x-tenant-id'] as string;
+        const created = await createTableUseCase.execute({
+          tenantId,
+          label: req.body?.label,
+          zoneId: req.body?.zoneId,
+          capacity: req.body?.capacity,
+          status: req.body?.status,
+        });
+        res.status(201).json(formatTableResponse(created, new Set(), new Set()));
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // GET /tables -> staff (ADMIN, MANAGER, STAFF, WAITER, CASHIER — sin MONITOR)
   router.get(
     '/',
-    requireStaffRole(['staff', 'manager', 'admin', 'waiter', 'cashier', 'monitor']),
+    requireStaffRole(['staff', 'manager', 'admin', 'waiter', 'cashier']),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const tenantId = req.headers['x-tenant-id'] as string;
         const list = await tableRepo.listByTenant(tenantId);
-
-        let todayReservedTableIds = new Set<string>();
-        if (reservationRepo) {
-          const reservations = await reservationRepo.listByTenant(tenantId, { status: 'active' });
-          todayReservedTableIds = new Set(
-            reservations.filter((r) => isToday(r.reservedFor)).map((r) => r.tableId)
-          );
-        }
-
-        const occupiedTableIds = new Set<string>();
-        if (sessionRepo) {
-          const activeChecks = await Promise.all(
-            list.map(async (table) => {
-              const activeSession = await sessionRepo.findActiveByTable(tenantId, table.tableId);
-              return { tableId: table.tableId, isActive: Boolean(activeSession) };
-            })
-          );
-          for (const check of activeChecks) {
-            if (check.isActive) {
-              occupiedTableIds.add(check.tableId);
-            }
-          }
-        }
-
-        const enriched = list.map((table) => {
-          let status: TableStatus;
-          const rawStatus = (table.status || '').toUpperCase();
-
-          // Prioridad: disabled > occupied (sesión viva) > reserved (reserva active hoy) > available
-          if (rawStatus === 'DISABLED' || rawStatus === 'INACTIVE') {
-            status = 'DISABLED';
-          } else if (occupiedTableIds.has(table.tableId) || rawStatus === 'OCCUPIED') {
-            status = 'OCCUPIED';
-          } else if (todayReservedTableIds.has(table.tableId) || rawStatus === 'RESERVED') {
-            status = 'RESERVED';
-          } else {
-            status = 'AVAILABLE';
-          }
-
-          return {
-            ...table,
-            status,
-            capacity: table.capacity ?? 4,
-          };
-        });
-
+        const enriched = await enrichTables(tenantId, list);
         res.status(200).json(enriched);
       } catch (err) {
         next(err);
@@ -178,95 +240,31 @@ export function createTablesRouter(deps: {
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const tenantId = req.headers['x-tenant-id'] as string;
-        const table = await tableRepo.findById(tenantId, req.params.tableId);
-        if (!table) {
-          return res.status(404).json({ error: { code: 'TABLE_NOT_FOUND', message: 'Mesa no encontrada' } });
-        }
-
-        if (req.body.status !== undefined) {
-          const parsed = parseAndValidateTableStatus(req.body.status);
-          if (!parsed) {
-            return res.status(400).json({
-              error: { code: 'VALIDATION_ERROR', message: 'Estado de mesa inválido' },
-            });
-          }
-          req.body.status = parsed;
-        }
-
-        if (req.body.capacity !== undefined) {
-          if (!Number.isInteger(req.body.capacity) || req.body.capacity <= 0) {
-            return res.status(400).json({
-              error: { code: 'VALIDATION_ERROR', message: 'La capacidad debe ser un entero positivo' },
-            });
-          }
-        }
-
-        if (req.body.zoneId !== undefined && req.body.zoneId !== null && req.body.zoneId !== '') {
-          if (zoneRepo) {
-            const zone = await zoneRepo.findById(tenantId, req.body.zoneId);
-            if (!zone) {
-              return res.status(400).json({
-                error: { code: 'VALIDATION_ERROR', message: `Zona ${req.body.zoneId} no encontrada` },
-              });
-            }
-          }
-        }
-
-        if (req.body.label !== undefined) {
-          if (typeof req.body.label !== 'string' || req.body.label.trim() === '') {
-            return res.status(400).json({
-              error: { code: 'VALIDATION_ERROR', message: 'El label de la mesa es requerido' },
-            });
-          }
-        }
-
-        const updated = await tableRepo.save(tenantId, {
-          ...table,
-          ...(req.body.label ? { label: req.body.label.trim() } : {}),
-          ...(req.body.status !== undefined ? { status: req.body.status } : {}),
-          ...(req.body.zoneId !== undefined ? { zoneId: req.body.zoneId } : {}),
-          ...(req.body.capacity !== undefined ? { capacity: req.body.capacity } : {}),
+        const updated = await updateSingleTableUseCase.execute({
+          tenantId,
+          tableId: req.params.tableId,
+          body: req.body,
         });
-        res.status(200).json(updated);
+        const [enriched] = await enrichTables(tenantId, [updated]);
+        res.status(200).json(enriched);
       } catch (err) {
         next(err);
       }
     }
   );
 
-  // DELETE /tables/:tableId -> admin/manager (blocked with 409 if active session or active reservation)
+  // DELETE /tables/:tableId -> admin/manager (soft delete via softDeleteMany)
   router.delete(
     '/:tableId',
     requireStaffRole(['admin', 'manager']),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const tenantId = req.headers['x-tenant-id'] as string;
-        const table = await tableRepo.findById(tenantId, req.params.tableId);
-        if (!table) {
-          return res.status(404).json({ error: { code: 'TABLE_NOT_FOUND', message: 'Mesa no encontrada' } });
-        }
-
-        if (sessionRepo) {
-          const activeSession = await sessionRepo.findActiveByTable(tenantId, req.params.tableId);
-          if (activeSession && (activeSession.status === 'active' || activeSession.status === 'billRequested')) {
-            return res.status(409).json({
-              error: { code: 'TABLE_HAS_ACTIVE_SESSION', message: 'No se puede eliminar una mesa con sesión activa' },
-            });
-          }
-        }
-
-        if (reservationRepo) {
-          const reservations = await reservationRepo.listByTable(tenantId, req.params.tableId);
-          const hasActiveReservation = reservations.some((r) => r.status === 'active');
-          if (hasActiveReservation) {
-            return res.status(409).json({
-              error: { code: 'TABLE_HAS_ACTIVE_RESERVATION', message: 'No se puede eliminar una mesa con reservas activas' },
-            });
-          }
-        }
-
-        await tableRepo.delete(tenantId, req.params.tableId);
-        res.status(200).json({ success: true, message: 'Mesa eliminada' });
+        const result = await deleteSingleTableUseCase.execute({
+          tenantId,
+          tableId: req.params.tableId,
+        });
+        res.status(200).json(result);
       } catch (err) {
         next(err);
       }

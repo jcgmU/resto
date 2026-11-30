@@ -17,11 +17,18 @@ declare global {
   }
 }
 
+const EXPLICIT_SESSION_ROLES = ['ADMIN', 'MANAGER', 'STAFF', 'WAITER'];
+
 export function requireGatewayIdentity(req: Request, res: Response, next: NextFunction) {
   let tenantId = req.headers['x-tenant-id'] as string;
   let role = req.headers['x-user-role'] as string;
   let userId = req.headers['x-user-id'] as string;
-  let sessionId = req.headers['x-session-id'] as string;
+  const headerSessionId = req.headers['x-session-id'] as string | undefined;
+  const bodySessionId =
+    req.body && typeof req.body.sessionId === 'string' && req.body.sessionId.trim() !== ''
+      ? req.body.sessionId
+      : undefined;
+  let sessionId: string | undefined;
 
   // Inspect Authorization header or x-guest-token if present
   const authHeader = (req.headers['authorization'] as string) || (req.headers['x-guest-token'] as string);
@@ -39,13 +46,32 @@ export function requireGatewayIdentity(req: Request, res: Response, next: NextFu
     tenantId = tenantId || tokenClaims.tenantId;
     role = role || tokenClaims.role;
     userId = userId || tokenClaims.userId || tokenClaims.sub;
+  }
 
-    const tokenRole = (tokenClaims.role || role || '').toUpperCase();
-    const isStaff = ['ADMIN', 'MANAGER', 'STAFF', 'WAITER'].includes(tokenRole);
+  const normalizedRoleUpper = (role || tokenClaims?.role || 'guest').trim().toUpperCase();
+  const canUseExplicitSession = EXPLICIT_SESSION_ROLES.includes(normalizedRoleUpper);
+  const isGuest = normalizedRoleUpper === 'GUEST';
+  const isCartRoute = req.path.startsWith('/cart');
+  const isCheckoutRoute = req.path.startsWith('/checkout');
 
-    if (!isStaff) {
-      // Prevención de spoofing: si el token de guest tiene sessionId y se intenta usar otro sessionId explícito
-      const explicitSessionId = (req.headers['x-session-id'] as string) || (req.body && req.body.sessionId);
+  if (!canUseExplicitSession && !isGuest) {
+    // H2: CASHIER, MONITOR, CUSTOMER (y cualquier rol no autorizado para sesión explícita)
+    // no pueden operar /cart* ni fijar sesión explícita (x-session-id o body.sessionId fuera de /checkout)
+    if (isCartRoute || headerSessionId || (!isCheckoutRoute && bodySessionId)) {
+      return res.status(403).json({
+        error: {
+          code: 'FORBIDDEN',
+          message: 'No está autorizado para fijar una sesión explícita u operar el carrito',
+        },
+      });
+    }
+  }
+
+  if (tokenClaims) {
+    if (canUseExplicitSession) {
+      sessionId = headerSessionId || bodySessionId || tokenClaims.sessionId;
+    } else if (isGuest) {
+      const explicitSessionId = headerSessionId || bodySessionId;
       if (tokenClaims.sessionId && explicitSessionId && explicitSessionId !== tokenClaims.sessionId) {
         return res.status(403).json({
           error: {
@@ -54,27 +80,23 @@ export function requireGatewayIdentity(req: Request, res: Response, next: NextFu
           },
         });
       }
-      sessionId = tokenClaims.sessionId || explicitSessionId || sessionId;
-    } else {
-      // Staff puede proveer x-session-id explícito (header o body)
-      sessionId = (req.headers['x-session-id'] as string) || (req.body && req.body.sessionId) || tokenClaims.sessionId || sessionId;
+      sessionId = tokenClaims.sessionId || headerSessionId;
     }
   } else {
-    // Si no vino token pero vino x-token-session-id vs x-session-id
-    const tokenSessionHeader = req.headers['x-token-session-id'] as string;
-    const isStaff = ['ADMIN', 'MANAGER', 'STAFF', 'WAITER'].includes((role || '').toUpperCase());
-
-    if (!isStaff && tokenSessionHeader && sessionId && tokenSessionHeader !== sessionId) {
-      return res.status(403).json({
-        error: {
-          code: 'FORBIDDEN',
-          message: 'No está autorizado para operar en una sesión distinta a la asignada en su token',
-        },
-      });
-    }
-
-    if (isStaff) {
-      sessionId = sessionId || (req.body && req.body.sessionId);
+    const tokenSessionHeader = req.headers['x-token-session-id'] as string | undefined;
+    if (canUseExplicitSession) {
+      sessionId = headerSessionId || bodySessionId;
+    } else if (isGuest) {
+      const explicitSessionId = headerSessionId || bodySessionId;
+      if (tokenSessionHeader && explicitSessionId && tokenSessionHeader !== explicitSessionId) {
+        return res.status(403).json({
+          error: {
+            code: 'FORBIDDEN',
+            message: 'No está autorizado para operar en una sesión distinta a la asignada en su token',
+          },
+        });
+      }
+      sessionId = headerSessionId;
     }
   }
 
@@ -86,13 +108,13 @@ export function requireGatewayIdentity(req: Request, res: Response, next: NextFu
 
   req.auth = {
     tenantId,
-    role: role || (tokenClaims?.role) || 'guest',
+    role: normalizedRoleUpper.toLowerCase(),
     userId,
     sessionId,
   };
 
-  // Rutas de carrito requieren sesión activa del guest o sesión explícita provista por staff
-  if (req.path.startsWith('/cart') && !req.auth.sessionId) {
+  // Rutas de carrito requieren sesión activa del guest o sesión explícita provista por A/M/S/W
+  if (isCartRoute && !req.auth.sessionId) {
     return res.status(401).json({
       error: { code: 'SESSION_REQUIRED', message: 'Sesión requerida para operaciones de carrito' },
     });

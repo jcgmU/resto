@@ -102,3 +102,14 @@ model Payment {
   @@unique([tenantId, sessionId])
   @@index([tenantId, createdAt])
 }
+
+model CartReservationFence {
+  operationId String   @id @map("operation_id")
+  tenantId    String   @map("tenant_id")
+  sessionId   String   @map("session_id")
+  orderId     String   @map("order_id")
+  status      String
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@map("cart_reservation_fences")
+}

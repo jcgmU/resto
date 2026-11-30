@@ -3,6 +3,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import { resolveRequestIdentity } from '../graphql/context';
 
 export interface UploadsRouterDeps {
   uploadDir?: string;
@@ -85,8 +86,17 @@ export function createUploadsRouter(deps?: UploadsRouterDeps): Router {
   router.post(
     '/',
     (req: Request, res: Response, next: NextFunction) => {
-      const role = (req.headers['x-user-role'] as string || '').toUpperCase();
-      if (!role || (role !== 'ADMIN' && role !== 'MANAGER')) {
+      const identity = resolveRequestIdentity(req);
+      if (identity.authError) {
+        return res.status(401).json({
+          error: {
+            code: 'UNAUTHENTICATED',
+            message: 'Token inválido o expirado',
+          },
+        });
+      }
+      const role = identity.role?.toUpperCase();
+      if (identity.isGuest || !role || (role !== 'ADMIN' && role !== 'MANAGER')) {
         return res.status(403).json({
           error: {
             code: 'FORBIDDEN',

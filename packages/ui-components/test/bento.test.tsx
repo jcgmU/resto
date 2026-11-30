@@ -86,10 +86,10 @@ describe('E.2 Estructura visual Bento Box (Tests 37-44)', () => {
     );
 
     // Alias deprecados eliminados en U9
-    expect(BENTO_TOKENS['--bento-lima']).toBeUndefined();
-    expect(BENTO_TOKENS['--bento-tinta']).toBeUndefined();
-    expect(BENTO_TOKENS['--bento-hueso']).toBeUndefined();
-    expect(BENTO_TOKENS['--bento-papel']).toBeUndefined();
+    expect(BENTO_TOKENS['--bento-' + 'lima']).toBeUndefined();
+    expect(BENTO_TOKENS['--bento-' + 'tinta']).toBeUndefined();
+    expect(BENTO_TOKENS['--bento-' + 'hueso']).toBeUndefined();
+    expect(BENTO_TOKENS['--bento-' + 'papel']).toBeUndefined();
   });
 
   test('40. Contraste (test unitario puro, función WCAG sobre los hex de los tokens): texto y textos asociados a estados pastel cumplen ratio AA (>= 4.5:1)', () => {

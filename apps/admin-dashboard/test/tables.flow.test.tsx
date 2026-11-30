@@ -527,4 +527,103 @@ describe('Flujo de Mesas, Zonas y Reservas en Admin Dashboard (V23 Flow Tests)',
       expect(within(dialog).getByText('http://localhost:3001/t/tenant-1/tbl-1?k=rotated-key')).toBeInTheDocument();
     });
   });
+
+  test('12. U9 (Modo gestión): Selección múltiple muestra BulkActionBar y permite Desactivar y Activar en lote con PATCH /v1/tables/batch', async () => {
+    let tables = [
+      { tableId: 'tbl-1', label: '1', capacity: 4, zoneId: 'zone-terraza', status: 'AVAILABLE' as const, lifecycle: 'active' as const, createdAt: '2026-10-06T10:00:00Z' },
+      { tableId: 'tbl-2', label: '2', capacity: 2, zoneId: 'zone-salon', status: 'AVAILABLE' as const, lifecycle: 'active' as const, createdAt: '2026-10-06T10:00:00Z' },
+    ];
+
+    const batchPatches: any[] = [];
+    setupDefaultFetch((url, opts) => {
+      if (url.includes('/v1/sessions')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => [],
+        };
+      }
+      if (url.includes('/v1/tables/batch') && opts?.method === 'PATCH') {
+        const body = JSON.parse(opts.body);
+        batchPatches.push(body);
+        tables = tables.map((t) => {
+          const patch = body.updates.find((u: any) => u.tableId === t.tableId);
+          if (!patch) return t;
+          const nextStatus = patch.status === 'DISABLED' ? ('DISABLED' as const) : ('AVAILABLE' as const);
+          const nextLifecycle = nextStatus === 'DISABLED' ? ('inactive' as const) : ('active' as const);
+          return { ...t, status: nextStatus, lifecycle: nextLifecycle };
+        });
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ tables }),
+        };
+      }
+      if (url.includes('/v1/tables') && !url.includes('/qr')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => [...tables],
+        };
+      }
+    });
+
+    render(<DashboardPage />);
+    expect(await screen.findByTestId('table-card-tbl-1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('management-mode-toggle'));
+    fireEvent.click(screen.getByLabelText('Seleccionar Mesa 1'));
+    fireEvent.click(screen.getByLabelText('Seleccionar Mesa 2'));
+
+    const bulkBar = screen.getByRole('region', { name: /Acciones en lote/i });
+    expect(bulkBar).toHaveTextContent(/2 seleccionada\(s\)/i);
+
+    fireEvent.click(within(bulkBar).getByRole('button', { name: /^Desactivar$/i }));
+
+    await waitFor(() => {
+      expect(batchPatches[0]).toEqual({
+        updates: [
+          { tableId: 'tbl-1', status: 'DISABLED' },
+          { tableId: 'tbl-2', status: 'DISABLED' },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: /Acciones en lote/i })).not.toBeInTheDocument();
+      expect(screen.getAllByText('Deshabilitada').length).toBeGreaterThanOrEqual(2);
+    });
+
+    // Reactivar en lote
+    fireEvent.click(screen.getByLabelText('Seleccionar Mesa 1'));
+    fireEvent.click(screen.getByLabelText('Seleccionar Mesa 2'));
+    const bulkBarReactivate = screen.getByRole('region', { name: /Acciones en lote/i });
+    fireEvent.click(within(bulkBarReactivate).getByRole('button', { name: /^Activar$/i }));
+
+    await waitFor(() => {
+      expect(batchPatches[1]).toEqual({
+        updates: [
+          { tableId: 'tbl-1', status: 'AVAILABLE' },
+          { tableId: 'tbl-2', status: 'AVAILABLE' },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: /Acciones en lote/i })).not.toBeInTheDocument();
+      expect(screen.getAllByText('Libre').length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  /*
+   * Tests legados de main (/mesas con TablesPage) retirados tras la integración con Modo gestión en /dashboard (Q3/U9):
+   * - Test 12 original (Creación en lote): cubierto por dashboard.test.tsx (U9 ADMIN/MANAGER) y CreateTablesBatchModal.test.tsx (tests 1-8).
+   * - Test 14 original (Edición individual): cubierto por test 8 de este archivo y EditTableModals.test.tsx (EditTableModal).
+   * - Test 15 original (Edición en lote): cubierto por dashboard.test.tsx (U9 ADMIN/MANAGER) y EditTableModals.test.tsx (BatchEditModal).
+   * - Test 16 original (Eliminación en lote parcial 409): cubierto por dashboard.test.tsx (U9 ADMIN/MANAGER) y BulkDeleteMesas.test.tsx (DeleteTablesDialog).
+   * - Test 17 original (Gating STAFF): cubierto por dashboard.test.tsx (U9 STAFF) y tablesApi.test.ts (isMutationAllowed/canMutateTables).
+   */
 });

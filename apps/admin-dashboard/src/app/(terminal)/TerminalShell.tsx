@@ -2,13 +2,15 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { ApiClient } from '../../lib/api';
-import { logout } from '../../lib/auth/logout';
+import {
+  getHomeRouteForRole,
+  getUserRole,
+  isRouteAllowedForRole,
+  logout,
+} from '../../lib/auth';
 
 interface TerminalUser {
-  id?: string;
-  email?: string;
   displayName?: string;
-  role?: string;
   monitorKind?: 'kitchen' | 'bar';
 }
 
@@ -32,6 +34,7 @@ function getRoleLabel(role?: string, monitorKind?: string): string {
   if (r === 'MONITOR') return monitorKind === 'bar' ? 'Bar' : 'Cocina';
   if (r === 'ADMIN') return 'Administrador';
   if (r === 'MANAGER') return 'Gerente';
+  if (r === 'STAFF') return 'Personal';
   return role || 'Personal';
 }
 
@@ -52,25 +55,46 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
       return;
     }
 
+    const role = getUserRole(token);
+    if (!isRouteAllowedForRole(pathname || '', role)) {
+      setIsAuthenticated(false);
+      const target = getHomeRouteForRole(role);
+      if (target === '/login' && typeof window !== 'undefined' && window.location) {
+        window.history.pushState({}, '', '/login');
+      }
+      router.replace(target);
+      return;
+    }
+
     try {
       const rawUser = typeof window !== 'undefined' ? localStorage.getItem('resto_user') : null;
       if (rawUser) {
-        setCurrentUser(JSON.parse(rawUser));
+        const u = JSON.parse(rawUser);
+        setCurrentUser({
+          displayName: u?.displayName,
+          monitorKind: u?.monitorKind,
+        });
+      } else {
+        setCurrentUser(null);
       }
     } catch {
-      // ignore
+      setCurrentUser(null);
     }
 
     setIsAuthenticated(true);
-  }, [router]);
+  }, [router, pathname]);
 
-  if (!isAuthenticated) {
+  const token = ApiClient.token;
+  const role = getUserRole(token);
+  const isAllowed = Boolean(token && isRouteAllowedForRole(pathname || '', role));
+
+  if (!isAuthenticated || !isAllowed) {
     return null;
   }
 
-  const title = getTerminalTitle(pathname, currentUser);
-  const roleLabel = getRoleLabel(currentUser?.role, currentUser?.monitorKind);
-  const canGoToPanel = currentUser?.role === 'ADMIN' || currentUser?.role === 'MANAGER';
+  const title = getTerminalTitle(pathname || '', currentUser);
+  const roleLabel = getRoleLabel(role ?? undefined, currentUser?.monitorKind);
+  const canGoToPanel = role === 'ADMIN' || role === 'MANAGER';
 
   const handleLogout = () => {
     logout();
