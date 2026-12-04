@@ -568,7 +568,7 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
     )) as string;
 
     const parsed = JSON.parse(rawResult);
-    const items: CartItemDTO[] = (parsed.items || []).map((it: any) => this.normalizeItem(it));
+    const items: CartItemDTO[] = (Array.isArray(parsed.items) ? parsed.items : []).map((it: any) => this.normalizeItem(it));
 
     return {
       tenantId,
@@ -634,7 +634,7 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
     )) as string;
 
     const parsed = JSON.parse(rawResult);
-    const items: CartItemDTO[] = (parsed.items || []).map((it: any) => this.normalizeItem(it));
+    const items: CartItemDTO[] = (Array.isArray(parsed.items) ? parsed.items : []).map((it: any) => this.normalizeItem(it));
 
     return {
       tenantId,

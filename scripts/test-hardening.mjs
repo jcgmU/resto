@@ -109,17 +109,21 @@ export function createHarnessController({
   }
 
   function prepareDistGenerated() {
-    if (!fs.existsSync(identityDistGen)) {
+    const identityExisted = fs.existsSync(identityDistGen);
+    if (!fs.existsSync(path.join(identityDistGen, 'client', 'index.js'))) {
       fs.cpSync(identitySrcGen, identityDistGen, {
         recursive: true,
+        force: true,
       });
-      createdIdentityDistGenerated = true;
+      if (!identityExisted) createdIdentityDistGenerated = true;
     }
-    if (!fs.existsSync(catalogDistGen)) {
+    const catalogExisted = fs.existsSync(catalogDistGen);
+    if (!fs.existsSync(path.join(catalogDistGen, 'client', 'index.js'))) {
       fs.cpSync(catalogSrcGen, catalogDistGen, {
         recursive: true,
+        force: true,
       });
-      createdCatalogDistGenerated = true;
+      if (!catalogExisted) createdCatalogDistGenerated = true;
     }
   }
 
@@ -689,10 +693,10 @@ export async function main() {
         token: adminTokenA,
         body: { name: 'Salón Principal' },
       });
-      if (createZoneRes.status !== 201 || !createZoneRes.data?.zoneId) {
+      const e2eZoneId = createZoneRes.data?.id ?? createZoneRes.data?.zoneId;
+      if (createZoneRes.status !== 201 || !e2eZoneId) {
         throw new Error(`[E2E 3/6] Create zone failed: status=${createZoneRes.status} body=${JSON.stringify(createZoneRes.data)}`);
       }
-      const e2eZoneId = createZoneRes.data.zoneId;
 
       const createTableRes = await gwRequest('POST', '/v1/tables', {
         token: adminTokenA,

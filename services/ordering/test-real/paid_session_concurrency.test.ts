@@ -190,7 +190,9 @@ describe('Ordering Real - Paid Session, Advisory Lock Concurrency & Retries (U4)
         sessionId,
         tableId,
         method: 'CASH',
-        recordedBy: 'staff-concurrent',
+        recordedBy: 'admin-concurrent',
+        role: 'admin',
+        closePendingOrders: true,
       }),
     ]);
 
@@ -285,10 +287,14 @@ describe('Ordering Real - Paid Session, Advisory Lock Concurrency & Retries (U4)
       7200
     );
 
-    await orderUseCases.confirmOrder.execute({
+    const retryOrder = await orderUseCases.confirmOrder.execute({
       tenantId,
       sessionId,
       tableId,
+    });
+    await prisma.order.update({
+      where: { id: retryOrder.id },
+      data: { status: 'DELIVERED', kitchenStatus: 'DELIVERED' },
     });
 
     // Simulamos fallo en closeSession en el 1er intento
@@ -398,10 +404,14 @@ describe('Ordering Real - Paid Session, Advisory Lock Concurrency & Retries (U4)
       7200
     );
 
-    await orderUseCases.confirmOrder.execute({
+    const retryOrder = await orderUseCases.confirmOrder.execute({
       tenantId,
       sessionId,
       tableId,
+    });
+    await prisma.order.update({
+      where: { id: retryOrder.id },
+      data: { status: 'DELIVERED', kitchenStatus: 'DELIVERED' },
     });
 
     // 2. Preparar sesión y barrera determinista para addCartItem
@@ -498,10 +508,14 @@ describe('Ordering Real - Paid Session, Advisory Lock Concurrency & Retries (U4)
       7200
     );
 
-    await orderUseCases.confirmOrder.execute({
+    const retryOrder = await orderUseCases.confirmOrder.execute({
       tenantId,
       sessionId,
       tableId,
+    });
+    await prisma.order.update({
+      where: { id: retryOrder.id },
+      data: { status: 'DELIVERED', kitchenStatus: 'DELIVERED' },
     });
 
     // 2. Publisher flakey: falla la primera vez tras cerrar sesión

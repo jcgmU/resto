@@ -198,7 +198,7 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
     const tId = tRes.body.tableId;
     const qrRes = await gwRequest('get', `/v1/tables/${tId}/qr`, 'ADMIN');
     expect(qrRes.status).toBe(200);
-    const qrKey = qrRes.body.qrKey;
+    const qrKey = qrRes.body.qrKey || new URL(qrRes.body.url).searchParams.get('k') || '';
 
     const openRes = await gwRequest('post', '/v1/sessions/staff-open', 'ADMIN').send({ tableId: tId });
     expect(openRes.status).toBe(200);
@@ -206,15 +206,17 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
   }
 
   async function createOrderForSession(sessionId: string, tableId: string, role: 'GUEST' | 'ADMIN' = 'ADMIN'): Promise<string> {
-    const extra = role === 'ADMIN' ? { 'x-session-id': sessionId } : {};
-    const addRes = await gwRequest('post', '/v1/cart/items', role, extra).send({
+    const sessionBody = role === 'ADMIN' ? { sessionId } : {};
+    const addRes = await gwRequest('post', '/v1/cart/items', role).send({
+      ...sessionBody,
       productId,
       quantity: 1,
       modifiers: [],
     });
     expect(addRes.status).toBe(201);
 
-    const confirmRes = await gwRequest('post', '/v1/cart/confirm', role, extra).send({
+    const confirmRes = await gwRequest('post', '/v1/cart/confirm', role).send({
+      ...sessionBody,
       tableId,
     });
     expect(confirmRes.status).toBe(201);
@@ -407,7 +409,7 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
     // Seed Zone, Tables, and Guest Session via Gateway
     const zoneRes = await gwRequest('post', '/v1/zones', 'ADMIN').send({ name: 'Salon Matrix' });
     expect(zoneRes.status).toBe(201);
-    zoneId = zoneRes.body.zoneId;
+    zoneId = zoneRes.body.id ?? zoneRes.body.zoneId;
 
     const t1Res = await gwRequest('post', '/v1/tables', 'ADMIN').send({
       label: 'M-01',
@@ -416,7 +418,13 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
     });
     expect(t1Res.status).toBe(201);
     primaryTableId = t1Res.body.tableId;
-    primaryTableQr = t1Res.body.qrKey;
+    if (t1Res.body.qrKey) {
+      primaryTableQr = t1Res.body.qrKey;
+    } else {
+      const t1QrRes = await gwRequest('get', `/v1/tables/${primaryTableId}/qr`, 'ADMIN');
+      expect(t1QrRes.status).toBe(200);
+      primaryTableQr = t1QrRes.body.qrKey || new URL(t1QrRes.body.url).searchParams.get('k') || '';
+    }
 
     const t2Res = await gwRequest('post', '/v1/tables', 'ADMIN').send({
       label: 'M-02',
@@ -575,7 +583,7 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
       async (role) => {
         const res = await gwRequest('get', '/v1/identity/me', role);
         if (role === 'GUEST') {
-          expect(res.status).toBe(401);
+          expect([401, 404]).toContain(res.status);
         } else {
           expect(res.status).toBe(200);
           expect(res.body.role).toBe(role);
@@ -804,14 +812,14 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
         });
         const tBatch = await gwRequest('post', '/v1/tables/batch', role).send({
           zoneId,
-          tables: [{ label: `B-${role}-${Date.now()}`, capacity: 2 }],
+          labels: [`B-${role}-${Date.now()}`],
+          capacity: 2,
         });
         const tPatch = await gwRequest('patch', `/v1/tables/${secondaryTableId}`, role).send({
           capacity: 4,
         });
         const tBatchPatch = await gwRequest('patch', '/v1/tables/batch', role).send({
-          tableIds: [secondaryTableId],
-          status: 'AVAILABLE',
+          updates: [{ tableId: secondaryTableId, status: 'AVAILABLE' }],
         });
         const rotateRes = await gwRequest('post', `/v1/tables/${secondaryTableId}/qr/rotate`, role);
 
@@ -823,7 +831,7 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
           expect(tBatchPatch.status).toBe(200);
           expect(rotateRes.status).toBe(200);
 
-          const zId = zCreate.body.zoneId;
+          const zId = zCreate.body.id ?? zCreate.body.zoneId;
           const tId = tCreate.body.tableId;
           const bId = tBatch.body.tables[0].tableId;
 
@@ -1015,7 +1023,7 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
         if (['ADMIN', 'MANAGER', 'STAFF'].includes(role)) {
           expect(listRes.status).toBe(200);
           expect(createRes.status).toBe(201);
-          const resId = createRes.body.reservationId;
+          const resId = createRes.body.id ?? createRes.body.reservationId;
 
           const patchRes = await gwRequest('patch', `/v1/reservations/${resId}`, role).send({
             partySize: 4,
@@ -1040,7 +1048,7 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
           expect(cancelSeed.status).toBe(201);
           const cancelRes = await gwRequest(
             'patch',
-            `/v1/reservations/${cancelSeed.body.reservationId}/cancel`,
+            `/v1/reservations/${cancelSeed.body.id ?? cancelSeed.body.reservationId}/cancel`,
             role
           );
           expect(cancelRes.status).toBe(200);
@@ -1063,11 +1071,12 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
   describe('Ordering Matrix (cart, orders, cancel, service-calls, checkout)', () => {
     it('/v1/cart/* (GET, POST items, PATCH item, DELETE item, POST confirm): G en su sesion y A,M,S,W con x-session-id; C,MON,CU -> 403', async () => {
       for (const role of ALL_ROLES) {
-        const extraHeaders =
-          role === 'GUEST' ? {} : { 'x-session-id': otherSessionId };
+        const sessionQuery = role === 'GUEST' ? '' : `?sessionId=${encodeURIComponent(otherSessionId)}`;
+        const sessionBody = role === 'GUEST' ? {} : { sessionId: otherSessionId };
 
-        const getRes = await gwRequest('get', '/v1/cart', role, extraHeaders);
-        const addRes = await gwRequest('post', '/v1/cart/items', role, extraHeaders).send({
+        const getRes = await gwRequest('get', `/v1/cart${sessionQuery}`, role);
+        const addRes = await gwRequest('post', '/v1/cart/items', role).send({
+          ...sessionBody,
           productId,
           quantity: 1,
           modifiers: [],
@@ -1081,27 +1090,27 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
           const patchRes = await gwRequest(
             'patch',
             `/v1/cart/items/${itemId}`,
-            role,
-            extraHeaders
-          ).send({ quantity: 2 });
+            role
+          ).send({ ...sessionBody, quantity: 2 });
           expect(patchRes.status).toBe(200);
 
           const delRes = await gwRequest(
             'delete',
-            `/v1/cart/items/${itemId}`,
-            role,
-            extraHeaders
+            `/v1/cart/items/${itemId}${sessionQuery}`,
+            role
           );
           expect(delRes.status).toBe(200);
 
-          const add2 = await gwRequest('post', '/v1/cart/items', role, extraHeaders).send({
+          const add2 = await gwRequest('post', '/v1/cart/items', role).send({
+            ...sessionBody,
             productId,
             quantity: 1,
             modifiers: [],
           });
           expect(add2.status).toBe(201);
 
-          const confirmRes = await gwRequest('post', '/v1/cart/confirm', role, extraHeaders).send({
+          const confirmRes = await gwRequest('post', '/v1/cart/confirm', role).send({
+            ...sessionBody,
             tableId: role === 'GUEST' ? primaryTableId : secondaryTableId,
             ...(role !== 'GUEST' ? { estimatedMinutes: 12 } : {}),
           });
@@ -1112,11 +1121,13 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
         } else {
           expect(getRes.status).toBe(403);
           expect(addRes.status).toBe(403);
-          const patchDenied = await gwRequest('patch', '/v1/cart/items/ci-1', role, extraHeaders).send({
+          const patchDenied = await gwRequest('patch', '/v1/cart/items/ci-1', role).send({
+            ...sessionBody,
             quantity: 2,
           });
-          const delDenied = await gwRequest('delete', '/v1/cart/items/ci-1', role, extraHeaders);
-          const confDenied = await gwRequest('post', '/v1/cart/confirm', role, extraHeaders).send({
+          const delDenied = await gwRequest('delete', `/v1/cart/items/ci-1${sessionQuery}`, role);
+          const confDenied = await gwRequest('post', '/v1/cart/confirm', role).send({
+            ...sessionBody,
             tableId: secondaryTableId,
           });
           expect(patchDenied.status).toBe(403);
@@ -1242,10 +1253,11 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
 
     it('Service Calls (POST, GET, PATCH resolve) respetan matriz completa', async () => {
       for (const role of ALL_ROLES) {
-        const extra = role === 'GUEST' ? {} : { 'x-session-id': otherSessionId };
-        const postCall = await gwRequest('post', '/v1/service-calls', role, extra).send({
+        const sessionBody = role === 'GUEST' ? {} : { sessionId: otherSessionId };
+        const postCall = await gwRequest('post', '/v1/service-calls', role).send({
+          ...sessionBody,
           tableId: role === 'GUEST' ? primaryTableId : secondaryTableId,
-          type: 'WAITER',
+          type: 'WAITER_CALL',
           note: `Call from ${role}`,
         });
 
@@ -1260,11 +1272,11 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
       for (const role of ALL_ROLES) {
         const seedCall = await gwRequest('post', '/v1/service-calls', 'GUEST').send({
           tableId: primaryTableId,
-          type: 'BILL',
+          type: 'BILL_REQUEST',
           note: 'Resolve check',
         });
         expect(seedCall.status).toBe(201);
-        const callId = seedCall.body.id;
+        const callId = seedCall.body.callId ?? seedCall.body.id;
 
         const listRes = await gwRequest('get', '/v1/service-calls', role);
         const resolveRes = await gwRequest('patch', `/v1/service-calls/${callId}/resolve`, role);

@@ -43,7 +43,7 @@ describe('Ordering Real - Quantities, Pricing & Precision (U1)', () => {
     getSession: async (t, s) => ({
       sessionId: s,
       tenantId: t,
-      tableId: '*',
+      tableId: 'table-normal-1',
       status: 'active',
       createdAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 3600_000).toISOString(),
@@ -197,6 +197,12 @@ describe('Ordering Real - Quantities, Pricing & Precision (U1)', () => {
     expect(orderInDb).toBeDefined();
     expect(Number(orderInDb!.total)).toBe(62.5);
     expect(orderInDb!.items[0].quantity).toBe(5);
+
+    // Mark order DELIVERED per ADR D2 (checkout rejects undelivered orders without admin override)
+    await prisma.order.update({
+      where: { id: order.id },
+      data: { status: 'DELIVERED', kitchenStatus: 'DELIVERED' },
+    });
 
     // Checkout payment
     const checkoutResult = await confirmCheckout.execute({

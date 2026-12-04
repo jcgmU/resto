@@ -24,6 +24,10 @@ export function requireGatewayIdentity(req: Request, res: Response, next: NextFu
   let role = req.headers['x-user-role'] as string;
   let userId = req.headers['x-user-id'] as string;
   const headerSessionId = req.headers['x-session-id'] as string | undefined;
+  const querySessionId =
+    typeof req.query?.sessionId === 'string' && req.query.sessionId.trim() !== ''
+      ? req.query.sessionId.trim()
+      : undefined;
   const bodySessionId =
     req.body && typeof req.body.sessionId === 'string' && req.body.sessionId.trim() !== ''
       ? req.body.sessionId
@@ -56,8 +60,8 @@ export function requireGatewayIdentity(req: Request, res: Response, next: NextFu
 
   if (!canUseExplicitSession && !isGuest) {
     // H2: CASHIER, MONITOR, CUSTOMER (y cualquier rol no autorizado para sesión explícita)
-    // no pueden operar /cart* ni fijar sesión explícita (x-session-id o body.sessionId fuera de /checkout)
-    if (isCartRoute || headerSessionId || (!isCheckoutRoute && bodySessionId)) {
+    // no pueden operar /cart* ni fijar sesión explícita (x-session-id, query.sessionId o body.sessionId fuera de /checkout)
+    if (isCartRoute || headerSessionId || querySessionId || (!isCheckoutRoute && bodySessionId)) {
       return res.status(403).json({
         error: {
           code: 'FORBIDDEN',
@@ -69,9 +73,9 @@ export function requireGatewayIdentity(req: Request, res: Response, next: NextFu
 
   if (tokenClaims) {
     if (canUseExplicitSession) {
-      sessionId = headerSessionId || bodySessionId || tokenClaims.sessionId;
+      sessionId = headerSessionId || bodySessionId || querySessionId || tokenClaims.sessionId;
     } else if (isGuest) {
-      const explicitSessionId = headerSessionId || bodySessionId;
+      const explicitSessionId = headerSessionId || bodySessionId || querySessionId;
       if (tokenClaims.sessionId && explicitSessionId && explicitSessionId !== tokenClaims.sessionId) {
         return res.status(403).json({
           error: {
@@ -85,9 +89,9 @@ export function requireGatewayIdentity(req: Request, res: Response, next: NextFu
   } else {
     const tokenSessionHeader = req.headers['x-token-session-id'] as string | undefined;
     if (canUseExplicitSession) {
-      sessionId = headerSessionId || bodySessionId;
+      sessionId = headerSessionId || bodySessionId || querySessionId;
     } else if (isGuest) {
-      const explicitSessionId = headerSessionId || bodySessionId;
+      const explicitSessionId = headerSessionId || bodySessionId || querySessionId;
       if (tokenSessionHeader && explicitSessionId && tokenSessionHeader !== explicitSessionId) {
         return res.status(403).json({
           error: {

@@ -33,7 +33,10 @@ export function createServiceProxy(target: string) {
           proxyReq.setHeader('x-internal-token', process.env.INTERNAL_SHARED_SECRET);
         }
 
-        if (req.body !== undefined && req.body !== null) {
+        const contentType = String(req.headers?.['content-type'] || '').toLowerCase();
+        const isMultipart = contentType.startsWith('multipart/');
+
+        if (!isMultipart && req.body !== undefined && req.body !== null) {
           const contentLength = req.headers?.['content-length'];
           const hasTransferEncoding = Boolean(req.headers?.['transfer-encoding']);
           const hasExplicitBody =
