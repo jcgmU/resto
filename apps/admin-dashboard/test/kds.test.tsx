@@ -896,5 +896,34 @@ describe('C. KDS — Admin Dashboard (Tests 14-23)', () => {
     fireEvent.click(resolveBtns[0]);
     expect(onResolve).toHaveBeenCalledWith('call-w-1');
   });
+
+  test('U4: el contenedor principal de KdsPage (width 100% + padding 24px) usa boxSizing: border-box para evitar scroll horizontal', async () => {
+    localStorage.setItem('token', 'staff-token');
+    const provider = new StaticFeatureFlagProvider({ 'kitchen-display': true });
+    const spyRequest = jest.spyOn(ApiClient, 'request').mockResolvedValue({ data: [] } as any);
+
+    try {
+      await act(async () => {
+        render(
+          <FeatureFlagProviderRoot provider={provider}>
+            <KdsPage />
+          </FeatureFlagProviderRoot>
+        );
+      });
+
+      const title = screen.getByTestId('kds-monitor-title');
+      let containerEl: HTMLElement | null = title.parentElement;
+      while (containerEl && containerEl.style.maxWidth !== '1600px') {
+        containerEl = containerEl.parentElement;
+      }
+
+      expect(containerEl).not.toBeNull();
+      expect(containerEl!.style.width).toBe('100%');
+      expect(containerEl!.style.padding).toBe('24px');
+      expect(containerEl!.style.boxSizing).toBe('border-box');
+    } finally {
+      spyRequest.mockRestore();
+    }
+  });
 });
 

@@ -334,6 +334,7 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
           maxWidth: '1600px',
           margin: '0 auto',
           width: '100%',
+          boxSizing: 'border-box',
         }}
       >
         <KdsLiveAnnouncer message={announcement} />
