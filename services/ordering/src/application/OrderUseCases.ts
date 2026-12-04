@@ -336,6 +336,8 @@ export class OrderUseCases {
       markOperationInFlight(operationId);
       let heartbeatTimer: NodeJS.Timeout | null = null;
       let leaseLost = false;
+      let cartReserved = false;
+      let orderSaved = false;
 
       try {
         let reservedItems: CartItemDTO[];
@@ -355,6 +357,7 @@ export class OrderUseCases {
           if (reserveResult.status === 'EMPTY') {
             throw new CartEmptyError();
           }
+          cartReserved = true;
           reservedItems = reserveResult.reservation.items;
 
           if (typeof reservationRepo.refreshReservationLease === 'function') {
@@ -443,74 +446,48 @@ export class OrderUseCases {
         };
 
         // Persistencia atómica protegida por pg_advisory_xact_lock (SOLO Postgres dentro del lock)
-        let persisted = false;
-        let savedOrder: OrderDTO;
-
-        try {
-          const persistOrderWork = async (tx?: any): Promise<OrderDTO> => {
-            if (this.paymentRepo) {
-              const payment = await (this.paymentRepo as any).findBySession(
-                input.tenantId,
-                input.sessionId,
-                tx
-              );
-              if (payment) {
-                throw new SessionNotActiveError('La sesión ya ha sido pagada');
-              }
+        const persistOrderWork = async (tx?: any): Promise<OrderDTO> => {
+          if (this.paymentRepo) {
+            const payment = await (this.paymentRepo as any).findBySession(
+              input.tenantId,
+              input.sessionId,
+              tx
+            );
+            if (payment) {
+              throw new SessionNotActiveError('La sesión ya ha sido pagada');
             }
+          }
 
-            // Fencing transaccional en Postgres dentro del lock (cero I/O externo)
-            if (hasReservationPort) {
-              const fenceRepo = this.orderRepo as any;
-              if (typeof fenceRepo.claimReservationFence === 'function') {
-                const fenceStatus = await fenceRepo.claimReservationFence(
-                  input.tenantId,
-                  input.sessionId,
-                  operationId,
-                  orderId,
-                  tx
-                );
-                if (fenceStatus !== 'COMMITTED') {
-                  leaseLost = true;
-                  throw new CartBusyError(input.sessionId);
-                }
-              }
-            }
-
-            return (this.orderRepo as any).save(input.tenantId, order, tx);
-          };
-
-          savedOrder = this.txCoordinator
-            ? await this.txCoordinator.runInSessionLock(
-                input.tenantId,
-                input.sessionId,
-                persistOrderWork
-              )
-            : await persistOrderWork();
-
-          persisted = true;
-        } catch (err) {
-          if (!persisted && hasReservationPort && !leaseLost) {
-            try {
-              if (typeof reservationRepo.releaseReservationLease === 'function') {
-                await reservationRepo.releaseReservationLease(
-                  input.tenantId,
-                  input.sessionId,
-                  operationId
-                );
-              }
-              await reservationRepo.restoreReservation(
+          // Fencing transaccional en Postgres dentro del lock (cero I/O externo)
+          if (hasReservationPort) {
+            const fenceRepo = this.orderRepo as any;
+            if (typeof fenceRepo.claimReservationFence === 'function') {
+              const fenceStatus = await fenceRepo.claimReservationFence(
                 input.tenantId,
                 input.sessionId,
                 operationId,
-                config.cartTtlSeconds
+                orderId,
+                tx
               );
-            } catch {
-              // Silently ignore secondary restore failure
+              if (fenceStatus !== 'COMMITTED') {
+                leaseLost = true;
+                throw new CartBusyError(input.sessionId);
+              }
             }
           }
-          throw err;
-        }
+
+          return (this.orderRepo as any).save(input.tenantId, order, tx);
+        };
+
+        const savedOrder = this.txCoordinator
+          ? await this.txCoordinator.runInSessionLock(
+              input.tenantId,
+              input.sessionId,
+              persistOrderWork
+            )
+          : await persistOrderWork();
+
+        orderSaved = true;
 
         // Limpiar reserva y emitir eventos solo TRAS el commit exitoso
         if (hasReservationPort) {
@@ -528,12 +505,42 @@ export class OrderUseCases {
         }
 
         return savedOrder;
+      } catch (err) {
+        if (heartbeatTimer) {
+          clearInterval(heartbeatTimer);
+          heartbeatTimer = null;
+        }
+        if (cartReserved && !orderSaved && hasReservationPort && !leaseLost) {
+          try {
+            if (typeof reservationRepo.releaseReservationLease === 'function') {
+              await reservationRepo.releaseReservationLease(
+                input.tenantId,
+                input.sessionId,
+                operationId
+              );
+            }
+            await reservationRepo.restoreReservation(
+              input.tenantId,
+              input.sessionId,
+              operationId,
+              config.cartTtlSeconds
+            );
+          } catch {
+            // Silently ignore secondary restore failure
+          }
+        }
+        throw err;
       } finally {
         if (heartbeatTimer) {
           clearInterval(heartbeatTimer);
           heartbeatTimer = null;
         }
-        if (!leaseLost && hasReservationPort && typeof reservationRepo.releaseReservationLease === 'function') {
+        if (
+          cartReserved &&
+          !leaseLost &&
+          hasReservationPort &&
+          typeof reservationRepo.releaseReservationLease === 'function'
+        ) {
           await reservationRepo
             .releaseReservationLease(input.tenantId, input.sessionId, operationId)
             .catch(() => {});
