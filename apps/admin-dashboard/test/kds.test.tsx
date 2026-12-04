@@ -143,10 +143,14 @@ describe('C. KDS — Admin Dashboard (Tests 14-23)', () => {
     expect(onResolve).toHaveBeenCalledWith('call-1');
   });
 
-  test('20. El socket se construye con namespace /orders y auth.token = staff JWT (assert sobre el mock de socket.io-client)', () => {
+  test('20. El socket se construye con namespace /orders y auth.token = staff JWT (assert sobre el mock de socket.io-client)', async () => {
     const socket = realtimeModule.connectOrdersSocket('staff-mock-token');
     expect((socket as any).nsp).toBe('/orders');
-    expect((socket as any).auth?.token).toBe('staff-mock-token');
+    expect(typeof (socket as any).auth).toBe('function');
+    const authPayload = await new Promise<{ token?: string }>((resolve) => {
+      (socket as any).auth((payload: { token?: string }) => resolve(payload));
+    });
+    expect(authPayload.token).toBe('staff-mock-token');
     socket.disconnect();
   });
 
