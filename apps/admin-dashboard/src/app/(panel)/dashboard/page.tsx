@@ -925,8 +925,18 @@ export default function DashboardPage() {
     setSubmittingReservation(true);
     setReservationError(null);
     try {
-      const todayIso = new Date().toISOString().split('T')[0];
-      const reservedFor = `${todayIso}T${resTime}:00Z`;
+      const now = new Date();
+      const [h, m] = resTime.split(':').map(Number);
+      const localDate = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+        h,
+        m,
+        0,
+        0
+      );
+      const reservedFor = localDate.toISOString();
 
       await createReservation({
         tableId: resTableId,

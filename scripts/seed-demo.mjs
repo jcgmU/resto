@@ -671,12 +671,9 @@ async function main() {
     if (!resTableId) {
       throw new Error(`Mesa ${DEMO_RESERVATION.tableLabel} no encontrada para la reserva demo`);
     }
-    // Hoy a las 20:00 (hora local; si cae en otro dia UTC, se agenda en 5 min para seguir siendo "hoy")
+    // Hoy a las 20:00 (hora local)
     const reservedFor = new Date();
     reservedFor.setHours(20, 0, 0, 0);
-    if (reservedFor.toISOString().slice(0, 10) !== new Date().toISOString().slice(0, 10)) {
-      reservedFor.setTime(Date.now() + 5 * 60 * 1000);
-    }
     const createResRes = await fetch(`${GATEWAY_URL}/v1/reservations`, {
       method: 'POST',
       headers: authHeaders,
