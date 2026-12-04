@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   BentoCard,
   KpiValue,
@@ -46,6 +46,14 @@ export function KdsOrderCard({
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [isUpdatingDelay, setIsUpdatingDelay] = useState(false);
+  const [now, setNow] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const currentEffectiveStatus: OrderStatus = monitorKind === 'kitchen'
     ? (order.kitchenStatus || order.status)
@@ -56,7 +64,6 @@ export function KdsOrderCard({
   const nextStatus = allowedTransitions.find((s) => s !== 'CANCELLED');
 
   const createdAtTime = new Date(order.createdAt).getTime();
-  const now = Date.now();
   const elapsedMinutes = Math.max(0, Math.floor((now - createdAtTime) / 60000));
 
   // SLA efectivo: estimatedMinutes + delayMinutes (usando función compartida de shared-types)

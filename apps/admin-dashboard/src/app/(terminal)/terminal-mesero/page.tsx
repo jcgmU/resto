@@ -129,18 +129,24 @@ export default function TerminalMeseroPage() {
     const token = ApiClient.token;
     if (token) {
       const socket = connectOrdersSocket(token);
-      socket.on('table:status-changed', () => loadData());
-      socket.on('service-call:created', () => loadData());
-      socket.on('service-call:resolved', () => loadData());
-      socket.on('order:status-changed', () => loadData());
-      socket.on('session:checkout-completed', () => loadData());
+      const handleSocketReload = () => {
+        loadData();
+      };
+      socket.on('connect', handleSocketReload);
+      socket.on('table:status-changed', handleSocketReload);
+      socket.on('service-call:created', handleSocketReload);
+      socket.on('service-call:resolved', handleSocketReload);
+      socket.on('order:status-changed', handleSocketReload);
+      socket.on('session:checkout-completed', handleSocketReload);
 
       return () => {
-        socket.off('table:status-changed');
-        socket.off('service-call:created');
-        socket.off('service-call:resolved');
-        socket.off('order:status-changed');
-        socket.off('session:checkout-completed');
+        socket.off?.('connect', handleSocketReload);
+        socket.off?.('table:status-changed', handleSocketReload);
+        socket.off?.('service-call:created', handleSocketReload);
+        socket.off?.('service-call:resolved', handleSocketReload);
+        socket.off?.('order:status-changed', handleSocketReload);
+        socket.off?.('session:checkout-completed', handleSocketReload);
+        socket.disconnect?.();
       };
     }
   }, [loadData]);

@@ -333,28 +333,20 @@ export default function DashboardPage() {
     }
 
     let socket: any = null;
+    const handleSocketReload = () => {
+      loadAllData({ silent: true });
+    };
     const token = ApiClient.token;
     if (token) {
       try {
         socket = realtime.connectOrdersSocket(token);
-        socket.on('table:status-changed', () => {
-          loadAllData({ silent: true });
-        });
-        socket.on('order:created', () => {
-          loadAllData({ silent: true });
-        });
-        socket.on('order:status-changed', () => {
-          loadAllData({ silent: true });
-        });
-        socket.on('session:checkout-completed', () => {
-          loadAllData({ silent: true });
-        });
-        socket.on('service-call:created', () => {
-          loadAllData({ silent: true });
-        });
-        socket.on('service-call:resolved', () => {
-          loadAllData({ silent: true });
-        });
+        socket.on('connect', handleSocketReload);
+        socket.on('table:status-changed', handleSocketReload);
+        socket.on('order:created', handleSocketReload);
+        socket.on('order:status-changed', handleSocketReload);
+        socket.on('session:checkout-completed', handleSocketReload);
+        socket.on('service-call:created', handleSocketReload);
+        socket.on('service-call:resolved', handleSocketReload);
       } catch {
         // Fallback gracefully
       }
@@ -369,6 +361,13 @@ export default function DashboardPage() {
       }
       if (socket) {
         try {
+          socket.off?.('connect', handleSocketReload);
+          socket.off?.('table:status-changed', handleSocketReload);
+          socket.off?.('order:created', handleSocketReload);
+          socket.off?.('order:status-changed', handleSocketReload);
+          socket.off?.('session:checkout-completed', handleSocketReload);
+          socket.off?.('service-call:created', handleSocketReload);
+          socket.off?.('service-call:resolved', handleSocketReload);
           socket.disconnect();
         } catch {}
       }

@@ -142,18 +142,17 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
     }
 
     let socket: any = null;
+    const handleSocketReload = () => {
+      fetchActiveSessions();
+      fetchTables();
+    };
     const token = ApiClient.token;
     if (token) {
       try {
         socket = realtime.connectOrdersSocket(token);
-        socket.on('table:status-changed', () => {
-          fetchActiveSessions();
-          fetchTables();
-        });
-        socket.on('session:checkout-completed', () => {
-          fetchActiveSessions();
-          fetchTables();
-        });
+        socket.on('connect', handleSocketReload);
+        socket.on('table:status-changed', handleSocketReload);
+        socket.on('session:checkout-completed', handleSocketReload);
       } catch {
         // Fallback gracefully
       }
@@ -173,6 +172,9 @@ function CheckoutContent({ allowPendingOrdersOverride = true }: { allowPendingOr
       }
       if (socket) {
         try {
+          socket.off?.('connect', handleSocketReload);
+          socket.off?.('table:status-changed', handleSocketReload);
+          socket.off?.('session:checkout-completed', handleSocketReload);
           socket.disconnect();
         } catch {}
       }
