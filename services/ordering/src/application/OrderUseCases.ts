@@ -105,22 +105,25 @@ export class OrderUseCases {
           throw new InvalidStatusTransitionError();
         }
 
-        const hasKitchen =
-          order.items.some((i) => (i.destination || 'kitchen') === 'kitchen') ||
-          Boolean(order.kitchenStatus);
-        const hasBar =
-          order.items.some((i) => i.destination === 'bar') || Boolean(order.barStatus);
+        const hasKitchen = order.items.some((i) => (i.destination || 'kitchen') === 'kitchen');
+        const hasBar = order.items.some((i) => i.destination === 'bar');
 
-        let targetKitchenStatus = order.kitchenStatus || (hasKitchen ? order.status : undefined);
-        let targetBarStatus = order.barStatus || (hasBar ? order.status : undefined);
+        let targetKitchenStatus = hasKitchen ? order.kitchenStatus || order.status : undefined;
+        let targetBarStatus = hasBar ? order.barStatus || order.status : undefined;
 
         if (input.destination === 'kitchen') {
+          if (!hasKitchen) {
+            throw new InvalidStatusTransitionError();
+          }
           const currentDestStatus = targetKitchenStatus || 'PLACED';
           if (!canTransition(currentDestStatus, input.status)) {
             throw new InvalidStatusTransitionError();
           }
           targetKitchenStatus = input.status;
         } else if (input.destination === 'bar') {
+          if (!hasBar) {
+            throw new InvalidStatusTransitionError();
+          }
           const currentDestStatus = targetBarStatus || 'PLACED';
           if (!canTransition(currentDestStatus, input.status)) {
             throw new InvalidStatusTransitionError();

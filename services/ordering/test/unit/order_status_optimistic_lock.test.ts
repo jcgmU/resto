@@ -13,7 +13,7 @@ import {
   InMemorySessionServiceAdapter,
 } from '../../src/infrastructure/fakes/InMemoryOrderingAdapters';
 import { errorHandler } from '../../src/interfaces/http/middleware/errorHandler';
-import { OrderStatusConflictError } from '../../src/domain/errors';
+import { InvalidStatusTransitionError, OrderStatusConflictError } from '../../src/domain/errors';
 import { OrderDTO } from '@packages/shared-types';
 
 describe('U1 (O6) — Optimistic locking, terminal guards & non-regressive destination status', () => {
@@ -397,5 +397,74 @@ describe('U1 (O6) — Optimistic locking, terminal guards & non-regressive desti
     expect(cancelledEvents).toHaveLength(1);
     expect(cancelledEvents[0].event.order.id).toBe('ord-still-pending');
     expect(cancelledEvents[0].event.order.status).toBe('CANCELLED');
+  });
+
+  test('F: pedido solo de barra rechaza IN_KITCHEN para destination kitchen con 409 sin guardar nada, y luego barra avanza hasta DELIVERED', async () => {
+    await orderRepo.save(
+      tenantId,
+      makeBarOnlyOrder('ord-f-bar-only', {
+        status: 'PLACED',
+        barStatus: 'PLACED',
+        kitchenStatus: undefined,
+        destinationStatus: { bar: 'PLACED' },
+      })
+    );
+
+    // 1. Caso de uso lanza InvalidStatusTransitionError
+    await expect(
+      orderUseCases.updateOrderStatus.execute({
+        tenantId,
+        orderId: 'ord-f-bar-only',
+        status: 'IN_KITCHEN',
+        destination: 'kitchen',
+      })
+    ).rejects.toThrow(InvalidStatusTransitionError);
+
+    // 2. Ruta HTTP responde 409 INVALID_STATUS_TRANSITION sin guardar nada ni emitir eventos
+    const res = await request(app)
+      .patch('/orders/ord-f-bar-only/status')
+      .set('x-tenant-id', tenantId)
+      .set('x-user-role', 'staff')
+      .send({ status: 'IN_KITCHEN', destination: 'kitchen' });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error?.code).toBe('INVALID_STATUS_TRANSITION');
+    expect(eventPublisher.orderEvents).toHaveLength(0);
+
+    const unchanged = await orderRepo.findById(tenantId, 'ord-f-bar-only');
+    expect(unchanged?.kitchenStatus ?? null).toBeNull();
+    expect(unchanged?.status).toBe('PLACED');
+    expect(unchanged?.barStatus).toBe('PLACED');
+
+    // 3. Barra avanza IN_KITCHEN -> READY -> DELIVERED y el estado general tambien llega a DELIVERED
+    const inKitchen = await orderUseCases.updateOrderStatus.execute({
+      tenantId,
+      orderId: 'ord-f-bar-only',
+      status: 'IN_KITCHEN',
+      destination: 'bar',
+    });
+    expect(inKitchen.barStatus).toBe('IN_KITCHEN');
+    expect(inKitchen.kitchenStatus ?? null).toBeNull();
+    expect(inKitchen.status).toBe('IN_KITCHEN');
+
+    const ready = await orderUseCases.updateOrderStatus.execute({
+      tenantId,
+      orderId: 'ord-f-bar-only',
+      status: 'READY',
+      destination: 'bar',
+    });
+    expect(ready.barStatus).toBe('READY');
+    expect(ready.kitchenStatus ?? null).toBeNull();
+    expect(ready.status).toBe('READY');
+
+    const delivered = await orderUseCases.updateOrderStatus.execute({
+      tenantId,
+      orderId: 'ord-f-bar-only',
+      status: 'DELIVERED',
+      destination: 'bar',
+    });
+    expect(delivered.barStatus).toBe('DELIVERED');
+    expect(delivered.kitchenStatus ?? null).toBeNull();
+    expect(delivered.status).toBe('DELIVERED');
   });
 });
