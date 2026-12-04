@@ -11,6 +11,7 @@ import {
   SessionServicePort,
   UpdateCartItemQuantityUseCase,
   IdentitySettingsPort,
+  ValidatedProduct,
 } from '@packages/shared-types';
 import { canMergeCartLines, canonicalModifierKey } from '../domain/merge';
 import {
@@ -152,12 +153,14 @@ export class CartUseCases {
       }
 
       let resolvedDestination: 'kitchen' | 'bar' | undefined;
+      let catalogProduct: ValidatedProduct | undefined;
       if (this.catalogValidation) {
         const products = await this.catalogValidation.getOrderableProducts(input.tenantId, [input.productId]);
         const product = products.find((p) => p.productId === input.productId);
         if (product && product.isAvailable === false) {
           throw new ProductUnavailableError(`El producto '${product.name}' no está disponible`);
         }
+        catalogProduct = product;
         if (product?.destination) {
           resolvedDestination = product.destination;
         }
@@ -166,16 +169,67 @@ export class CartUseCases {
       await this.recoverOrphanReservationIfNeeded(input.tenantId, input.sessionId);
 
       const cartItemId = `ci-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-      const modifiers = (input.modifiers || []).map((m) => {
-        const foundName = (input.display?.modifierNames || []).find(
-          (dn) => dn.optionName
-        );
+      const displayModifierNames = Array.isArray(input.display?.modifierNames)
+        ? (input.display.modifierNames as Array<
+            | string
+            | {
+                groupName?: string;
+                optionName?: string;
+                priceDelta?: number;
+              }
+          >)
+        : [];
+      const catalogGroups = catalogProduct?.modifierGroups || [];
+
+      const modifiers = (input.modifiers || []).map((m, index) => {
+        const matchedGroup = catalogGroups.find((g) => g.groupId === m.groupId);
+        const matchedOption = matchedGroup
+          ? (matchedGroup.options || []).find((o) => o.optionId === m.optionId)
+          : undefined;
+
+        if (matchedGroup && matchedOption) {
+          return {
+            groupId: m.groupId,
+            groupName: matchedGroup.name,
+            optionId: m.optionId,
+            optionName: matchedOption.name,
+            priceDelta:
+              typeof matchedOption.priceDelta === 'number' && Number.isFinite(matchedOption.priceDelta)
+                ? matchedOption.priceDelta
+                : 0,
+          };
+        }
+
+        const displayEntry = displayModifierNames[index];
+        if (typeof displayEntry === 'string') {
+          return {
+            groupId: m.groupId,
+            groupName: matchedGroup?.name || 'Modificador',
+            optionId: m.optionId,
+            optionName: displayEntry.trim() || 'Opción',
+            priceDelta: 0,
+          };
+        }
+
+        if (displayEntry && typeof displayEntry === 'object') {
+          return {
+            groupId: m.groupId,
+            groupName: displayEntry.groupName || matchedGroup?.name || 'Modificador',
+            optionId: m.optionId,
+            optionName: displayEntry.optionName || 'Opción',
+            priceDelta:
+              typeof displayEntry.priceDelta === 'number' && Number.isFinite(displayEntry.priceDelta)
+                ? displayEntry.priceDelta
+                : 0,
+          };
+        }
+
         return {
           groupId: m.groupId,
-          groupName: foundName?.groupName || 'Modificador',
+          groupName: matchedGroup?.name || 'Modificador',
           optionId: m.optionId,
-          optionName: foundName?.optionName || 'Opción',
-          priceDelta: foundName?.priceDelta || 0,
+          optionName: 'Opción',
+          priceDelta: 0,
         };
       });
 
