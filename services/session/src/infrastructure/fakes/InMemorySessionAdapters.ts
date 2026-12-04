@@ -21,6 +21,8 @@ import {
   normalizeTableLabel,
   parseTableStatusInput,
 } from '../../domain/tableBatch';
+import { config } from '../../config';
+import { toRestaurantDateKey } from '../../domain/restaurantTime';
 
 type StoredTable = TableDTO & { qrKey: string; labelKey?: string; updatedAt?: string };
 
@@ -543,6 +545,8 @@ export class InMemoryZoneRepository implements ZoneRepository {
 export class InMemoryReservationRepository implements ReservationRepository {
   public reservations: ReservationDTO[] = [];
 
+  constructor(private readonly timeZone: string = config.RESTAURANT_TIMEZONE) {}
+
   async save(tenantId: string, reservation: ReservationDTO): Promise<ReservationDTO> {
     const index = this.reservations.findIndex((r) => r.tenantId === tenantId && r.id === reservation.id);
     if (index >= 0) {
@@ -567,7 +571,7 @@ export class InMemoryReservationRepository implements ReservationRepository {
         if (r.tenantId !== tenantId) return false;
         if (filter?.tableId && r.tableId !== filter.tableId) return false;
         if (filter?.status && r.status !== filter.status) return false;
-        if (filter?.date && !r.reservedFor.startsWith(filter.date)) return false;
+        if (filter?.date && toRestaurantDateKey(r.reservedFor, this.timeZone) !== filter.date) return false;
         return true;
       })
       .sort((a, b) => new Date(a.reservedFor).getTime() - new Date(b.reservedFor).getTime());

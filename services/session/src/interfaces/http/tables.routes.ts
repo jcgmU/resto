@@ -19,24 +19,11 @@ import {
   ZoneRepository,
   ReservationRepository,
 } from '@packages/shared-types';
+import { config } from '../../config';
+import { isSameRestaurantDay } from '../../domain/restaurantTime';
 
-function isToday(isoDateString: string): boolean {
-  try {
-    const d = new Date(isoDateString);
-    if (isNaN(d.getTime())) return false;
-    const now = new Date();
-    const sameUtc =
-      d.getUTCFullYear() === now.getUTCFullYear() &&
-      d.getUTCMonth() === now.getUTCMonth() &&
-      d.getUTCDate() === now.getUTCDate();
-    const sameLocal =
-      d.getFullYear() === now.getFullYear() &&
-      d.getMonth() === now.getMonth() &&
-      d.getDate() === now.getDate();
-    return sameUtc || sameLocal;
-  } catch {
-    return false;
-  }
+function isToday(isoDateString: string, now: Date, timeZone: string): boolean {
+  return isSameRestaurantDay(isoDateString, now, timeZone);
 }
 
 function deriveLifecycle(rawStatus: string | undefined): TableLifecycle {
@@ -87,6 +74,8 @@ export function createTablesRouter(deps: {
   sessionRepo?: TableSessionRepository;
   zoneRepo?: ZoneRepository;
   reservationRepo?: ReservationRepository;
+  now?: () => Date;
+  restaurantTimezone?: string;
 }): Router {
   const router = Router();
   const {
@@ -98,6 +87,8 @@ export function createTablesRouter(deps: {
     zoneRepo,
     reservationRepo,
   } = deps;
+  const getNow = deps.now ?? (() => new Date());
+  const restaurantTimezone = deps.restaurantTimezone ?? config.RESTAURANT_TIMEZONE;
 
   const createTablesBatchUseCase =
     deps.createTablesBatchUseCase ?? new CreateTablesBatchUseCaseImpl(tableRepo, zoneRepo);
@@ -117,8 +108,11 @@ export function createTablesRouter(deps: {
     let todayReservedTableIds = new Set<string>();
     if (reservationRepo) {
       const reservations = await reservationRepo.listByTenant(tenantId, { status: 'active' });
+      const currentNow = getNow();
       todayReservedTableIds = new Set(
-        reservations.filter((r) => isToday(r.reservedFor)).map((r) => r.tableId)
+        reservations
+          .filter((r) => isToday(r.reservedFor, currentNow, restaurantTimezone))
+          .map((r) => r.tableId)
       );
     }
 
