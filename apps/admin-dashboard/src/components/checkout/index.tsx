@@ -188,14 +188,15 @@ export function BillSummaryCard({
   };
 
   return (
-    <BentoCard
-      style={{
-        padding: '20px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '16px',
-      }}
-    >
+    <>
+      <BentoCard
+        style={{
+          padding: '20px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '16px',
+        }}
+      >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h3
           style={{
@@ -383,29 +384,6 @@ export function BillSummaryCard({
         </div>
       )}
 
-      {isOrdersNotDelivered && canOverridePendingOrders && onOverridePendingOrders && (
-        <ModalConfirm
-          open={isOverrideConfirmOpen && !isSubmitting}
-          title="Cobrar igual y cerrar pedidos"
-          current={{ label: 'Pedidos pendientes', value: String(pendingOrders.length) }}
-          proposed={{ label: 'Total a cobrar', value: formatCOP(bill.total) }}
-          impacts={[
-            {
-              label: 'Impacto',
-              value:
-                pendingOrders.length === 1
-                  ? 'La orden pendiente se cancelará y se cobrará igual'
-                  : `Las ${pendingOrders.length} órdenes pendientes se cancelarán y se cobrarán igual`,
-            },
-          ]}
-          approveLabel="Confirmar cobro"
-          rejectLabel="Cancelar"
-          onApprove={handleOverrideApprove}
-          onReject={() => setIsOverrideConfirmOpen(false)}
-          onClose={() => setIsOverrideConfirmOpen(false)}
-        />
-      )}
-
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         {activeOrders.map((order) => (
           <div
@@ -439,6 +417,29 @@ export function BillSummaryCard({
         ))}
       </div>
     </BentoCard>
+      {isOrdersNotDelivered && canOverridePendingOrders && onOverridePendingOrders && (
+        <ModalConfirm
+          open={isOverrideConfirmOpen && !isSubmitting}
+          title="Cobrar igual y cerrar pedidos"
+          current={{ label: 'Pedidos pendientes', value: String(pendingOrders.length) }}
+          proposed={{ label: 'Total a cobrar', value: formatCOP(bill.total) }}
+          impacts={[
+            {
+              label: 'Impacto',
+              value:
+                pendingOrders.length === 1
+                  ? 'La orden pendiente se cancelará y se cobrará igual'
+                  : `Las ${pendingOrders.length} órdenes pendientes se cancelarán y se cobrarán igual`,
+            },
+          ]}
+          approveLabel="Confirmar cobro"
+          rejectLabel="Cancelar"
+          onApprove={handleOverrideApprove}
+          onReject={() => setIsOverrideConfirmOpen(false)}
+          onClose={() => setIsOverrideConfirmOpen(false)}
+        />
+      )}
+    </>
   );
 }
 

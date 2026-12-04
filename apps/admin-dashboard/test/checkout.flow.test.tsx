@@ -1599,5 +1599,41 @@ describe('RONDA 5: FIX B1 - Admin Checkout Cableado Real (TDD Rojo)', () => {
     ).toBeInTheDocument();
     expect(within(dialog).queryByText(/en cocina/i)).not.toBeInTheDocument();
   });
+
+  test('U16: el modal "Cobrar igual y cerrar pedidos" se renderiza fuera de BentoCard', () => {
+    const mockBill: any = {
+      sessionId: 'sess-modal-outside-card',
+      tableId: 'tbl-1',
+      ordersCount: 1,
+      total: 15000,
+      payment: null,
+      orders: [],
+    };
+    const mockPendingOrder: any = {
+      orderId: 'ord-pending-u16',
+      tableId: 'tbl-1',
+      status: 'PLACED',
+      kitchenStatus: 'PLACED',
+      barStatus: null,
+      createdAt: new Date().toISOString(),
+      itemsCount: 1,
+    };
+
+    render(
+      <BillSummaryCard
+        bill={mockBill}
+        error="ORDERS_NOT_DELIVERED"
+        pendingOrders={[mockPendingOrder]}
+        canOverridePendingOrders={true}
+        onOverridePendingOrders={jest.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('override-pending-orders-btn'));
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.closest('[data-component="bento-card"]')).toBeNull();
+  });
 });
 

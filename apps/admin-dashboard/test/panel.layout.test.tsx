@@ -408,4 +408,35 @@ describe('U7: layout (panel) con SidebarRail + PageHeader (Línea Suite) y matri
       }
     });
   });
+
+  test('U15: ningún ancestro del contenido de PanelLayout crea containing block para position: fixed', async () => {
+    ApiClient.token = makeJwt('ADMIN');
+    mockPathname = '/dashboard';
+
+    render(
+      <PanelLayout>
+        <div data-testid="panel-child-probe">Contenido Dashboard</div>
+      </PanelLayout>,
+    );
+
+    const child = await screen.findByTestId('panel-child-probe');
+    const forbiddenProps = [
+      'backdropFilter',
+      'WebkitBackdropFilter',
+      'filter',
+      'transform',
+      'perspective',
+      'willChange',
+      'contain',
+    ] as const;
+
+    let current: HTMLElement | null = child.parentElement;
+    while (current && current !== document.body) {
+      const styleMap = current.style as unknown as Record<string, string | undefined>;
+      for (const prop of forbiddenProps) {
+        expect(styleMap[prop] || '').toBe('');
+      }
+      current = current.parentElement;
+    }
+  });
 });

@@ -266,8 +266,6 @@ export default function PanelShell({
           overflow: 'hidden',
           position: 'relative',
           minHeight: 'calc(100vh - 3rem)',
-          backdropFilter: 'blur(8px)',
-          WebkitBackdropFilter: 'blur(8px)',
         }}
       >
         {/* Panel interior lateral (w-[280px]) con 3 puntos pastel y nombres visibles */}
