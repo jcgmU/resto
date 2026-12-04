@@ -48,6 +48,66 @@ export interface ConfirmWaiterOrderInput {
   estimatedMinutes?: number;
 }
 
+export interface SyncWaiterCartOptions {
+  addedBy?: string;
+}
+
+interface SentLineState {
+  productId: string;
+  notes: string;
+  quantity: number;
+}
+
+const pendingSentCartBySession = new Map<string, Map<string, SentLineState>>();
+
+export function normalizeWaiterNote(notes?: string | null): string {
+  return typeof notes === 'string' ? notes.trim() : '';
+}
+
+export function makeLineKey(productId: string, notes?: string | null): string {
+  return JSON.stringify([productId, normalizeWaiterNote(notes)]);
+}
+
+export function resetWaiterCartSyncState(sessionId?: string): void {
+  if (sessionId) {
+    pendingSentCartBySession.delete(sessionId);
+    return;
+  }
+  pendingSentCartBySession.clear();
+}
+
+export function forgetWaiterCartSession(sessionId: string): void {
+  if (!sessionId) return;
+  pendingSentCartBySession.delete(sessionId);
+}
+
+function getOrCreateSessionSentMap(sessionId: string): Map<string, SentLineState> {
+  let sessionMap = pendingSentCartBySession.get(sessionId);
+  if (!sessionMap) {
+    sessionMap = new Map<string, SentLineState>();
+    pendingSentCartBySession.set(sessionId, sessionMap);
+  }
+  return sessionMap;
+}
+
+function findMatchingServerCartItem(
+  serverItems: any[],
+  productId: string,
+  normalizedNotes: string
+): any | undefined {
+  const candidates = serverItems.filter(
+    (line) =>
+      line &&
+      line.productId === productId &&
+      normalizeWaiterNote(line.notes) === normalizedNotes
+  );
+  if (candidates.length === 0) return undefined;
+  const plainLine = candidates.find(
+    (line) => !Array.isArray(line.modifiers) || line.modifiers.length === 0
+  );
+  return plainLine ?? candidates[0];
+}
+
 export async function fetchTables(): Promise<TableDTO[]> {
   const res = await ApiClient.request('/v1/tables');
   const payload = res?.data ?? res;
@@ -234,7 +294,246 @@ export async function confirmWaiterOrder(
       estimatedMinutes: data.estimatedMinutes,
     }),
   });
+  forgetWaiterCartSession(sessionId);
   return res?.data ?? res;
+}
+
+export async function fetchWaiterCart(sessionId: string): Promise<{ items: any[] }> {
+  const res = await ApiClient.request(
+    `/v1/cart?sessionId=${encodeURIComponent(sessionId)}`,
+    { method: 'GET' }
+  );
+  const payload = res?.data ?? res;
+  const items = Array.isArray(payload?.items)
+    ? payload.items
+    : Array.isArray(payload?.cart?.items)
+    ? payload.cart.items
+    : Array.isArray(payload)
+    ? payload
+    : [];
+  return { ...(typeof payload === 'object' && payload ? payload : {}), items };
+}
+
+export async function updateWaiterCartItemQuantity(
+  sessionId: string,
+  cartItemId: string,
+  quantity: number
+): Promise<any> {
+  const res = await ApiClient.request(
+    `/v1/cart/items/${encodeURIComponent(cartItemId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        sessionId,
+        quantity,
+      }),
+    }
+  );
+  return res?.data ?? res;
+}
+
+export async function removeWaiterCartItem(
+  sessionId: string,
+  cartItemId: string
+): Promise<any> {
+  const res = await ApiClient.request(
+    `/v1/cart/items/${encodeURIComponent(cartItemId)}?sessionId=${encodeURIComponent(sessionId)}`,
+    { method: 'DELETE' }
+  );
+  return res?.data ?? res;
+}
+
+async function subtractFromServerCartLine(
+  sessionId: string,
+  serverItems: any[],
+  sentMap: Map<string, SentLineState>,
+  key: string,
+  sentEntry: SentLineState,
+  desiredQty: number
+): Promise<void> {
+  const delta = sentEntry.quantity - desiredQty;
+  if (delta <= 0) return;
+
+  const serverItem = findMatchingServerCartItem(
+    serverItems,
+    sentEntry.productId,
+    sentEntry.notes
+  );
+
+  if (!serverItem) {
+    sentMap.delete(key);
+    return;
+  }
+
+  const cartItemId = serverItem.cartItemId || serverItem.id;
+  if (!cartItemId) {
+    sentMap.delete(key);
+    return;
+  }
+
+  const currentServerQty = Number(serverItem.quantity) || 0;
+  const nextServerQty = currentServerQty - delta;
+
+  if (nextServerQty > 0) {
+    await updateWaiterCartItemQuantity(sessionId, cartItemId, nextServerQty);
+    serverItem.quantity = nextServerQty;
+    if (desiredQty > 0) {
+      sentMap.set(key, { ...sentEntry, quantity: desiredQty });
+    } else {
+      sentMap.delete(key);
+    }
+    return;
+  }
+
+  await removeWaiterCartItem(sessionId, cartItemId);
+  const idx = serverItems.indexOf(serverItem);
+  if (idx >= 0) serverItems.splice(idx, 1);
+  sentMap.delete(key);
+}
+
+/**
+ * Sincroniza únicamente la diferencia entre los ítems deseados por el mesero
+ * y lo ya enviado previamente en esa sesión, preservando unidades del comensal.
+ */
+export async function syncWaiterCartItems(
+  sessionId: string,
+  items: WaiterCartItemInput[],
+  options?: SyncWaiterCartOptions
+): Promise<void> {
+  if (!sessionId) {
+    throw new Error('sessionId requerido para sincronizar carrito');
+  }
+
+  const sentMap = getOrCreateSessionSentMap(sessionId);
+  const desiredMap = new Map<string, WaiterCartItemInput & { notes: string }>();
+
+  for (const item of items) {
+    const qty = Number(item.quantity) || 0;
+    if (qty <= 0) continue;
+    const normalizedNotes = normalizeWaiterNote(item.notes);
+    const key = makeLineKey(item.productId, normalizedNotes);
+    const existing = desiredMap.get(key);
+    if (existing) {
+      existing.quantity += qty;
+    } else {
+      desiredMap.set(key, {
+        ...item,
+        quantity: qty,
+        notes: normalizedNotes,
+        addedBy: item.addedBy?.trim() || options?.addedBy?.trim(),
+      });
+    }
+  }
+
+  const linesToDecrease: Array<{
+    key: string;
+    sentEntry: SentLineState;
+    desiredQty: number;
+  }> = [];
+
+  for (const [key, sentEntry] of sentMap.entries()) {
+    const desiredQty = desiredMap.get(key)?.quantity ?? 0;
+    if (desiredQty < sentEntry.quantity) {
+      linesToDecrease.push({ key, sentEntry, desiredQty });
+    }
+  }
+
+  if (linesToDecrease.length > 0) {
+    const serverCart = await fetchWaiterCart(sessionId);
+    const serverItems = Array.isArray(serverCart.items)
+      ? serverCart.items.map((line: any) => ({ ...line }))
+      : [];
+
+    for (const entry of linesToDecrease) {
+      await subtractFromServerCartLine(
+        sessionId,
+        serverItems,
+        sentMap,
+        entry.key,
+        entry.sentEntry,
+        entry.desiredQty
+      );
+    }
+  }
+
+  for (const [key, desired] of desiredMap.entries()) {
+    const sentQty = sentMap.get(key)?.quantity ?? 0;
+    const delta = desired.quantity - sentQty;
+    if (delta <= 0) continue;
+
+    await addWaiterCartItem(sessionId, {
+      ...desired,
+      quantity: delta,
+      notes: desired.notes,
+    });
+
+    // Registrar inmediatamente tras cada POST exitoso (no al final del lote)
+    sentMap.set(key, {
+      productId: desired.productId,
+      notes: desired.notes,
+      quantity: sentQty + delta,
+    });
+  }
+
+  if (sentMap.size === 0) {
+    pendingSentCartBySession.delete(sessionId);
+  }
+}
+
+/**
+ * Sincroniza diferencias del carrito de mesero y confirma la orden.
+ */
+export async function syncAndConfirmWaiterOrder(
+  sessionId: string,
+  items: WaiterCartItemInput[],
+  confirmData: ConfirmWaiterOrderInput,
+  options?: SyncWaiterCartOptions
+): Promise<any> {
+  await syncWaiterCartItems(sessionId, items, options);
+  return confirmWaiterOrder(sessionId, confirmData);
+}
+
+/**
+ * Retira del carrito del servidor únicamente las unidades enviadas por el mesero
+ * al abandonar la comanda tras un fallo. Nunca lanza ni bloquea la interfaz.
+ */
+export async function discardPendingWaiterCart(
+  sessionId: string | null | undefined
+): Promise<void> {
+  if (!sessionId) return;
+  const sentMap = pendingSentCartBySession.get(sessionId);
+  if (!sentMap || sentMap.size === 0) {
+    pendingSentCartBySession.delete(sessionId);
+    return;
+  }
+
+  try {
+    const serverCart = await fetchWaiterCart(sessionId);
+    const serverItems = Array.isArray(serverCart.items)
+      ? serverCart.items.map((line: any) => ({ ...line }))
+      : [];
+
+    for (const [key, sentEntry] of Array.from(sentMap.entries())) {
+      if (sentEntry.quantity <= 0) {
+        sentMap.delete(key);
+        continue;
+      }
+      await subtractFromServerCartLine(
+        sessionId,
+        serverItems,
+        sentMap,
+        key,
+        sentEntry,
+        0
+      );
+    }
+  } catch (err) {
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn('No se pudo limpiar el carrito pendiente del mesero:', err);
+    }
+  } finally {
+    pendingSentCartBySession.delete(sessionId);
+  }
 }
 
 export async function fetchTenantSettings(): Promise<TenantSettingsDTO> {
