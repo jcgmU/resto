@@ -13,7 +13,6 @@ export interface CartReservationPort {
   addItemAtomic(
     tenantId: string,
     sessionId: string,
-    canonicalKey: string,
     item: CartItemDTO,
     inputQuantity: number,
     maxQuantity: number,

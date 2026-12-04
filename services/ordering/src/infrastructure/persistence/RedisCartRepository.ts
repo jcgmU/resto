@@ -6,6 +6,28 @@ import {
 } from '../../application/ports/CartReservationPort';
 import { CartBusyError, ValidationError } from '../../domain/errors';
 
+const LUA_BUILD_CANONICAL_KEY = `
+  local function normalizeNotes(notes)
+    if type(notes) ~= 'string' then
+      return ''
+    end
+    return notes:match('^%s*(.-)%s*$') or ''
+  end
+
+  local function buildCanonicalKey(prodId, modifiers, notes)
+    local modKey = ''
+    if type(modifiers) == 'table' and #modifiers > 0 then
+      local refs = {}
+      for _, m in ipairs(modifiers) do
+        table.insert(refs, (m.groupId or '') .. ':' .. (m.optionId or ''))
+      end
+      table.sort(refs)
+      modKey = table.concat(refs, '|')
+    end
+    return cjson.encode({ tostring(prodId or ''), modKey, normalizeNotes(notes) })
+  end
+`;
+
 export class RedisCartRepository implements CartRepository, CartReservationPort {
   public readonly leaseTtlMs: number;
 
@@ -89,7 +111,6 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
   async addItemAtomic(
     tenantId: string,
     sessionId: string,
-    canonicalKey: string,
     item: CartItemDTO,
     inputQuantity: number,
     maxQuantity: number,
@@ -101,23 +122,15 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
     const luaScript = `
       pcall(function() cjson.encode_empty_table_as_object(false) end)
       local cartKey = KEYS[1]
-      local targetCanonicalKey = ARGV[1]
-      local newItemJson = ARGV[2]
-      local inputQty = tonumber(ARGV[3])
-      local maxQty = tonumber(ARGV[4])
-      local ttlSeconds = tonumber(ARGV[5])
+      local newItemJson = ARGV[1]
+      local inputQty = tonumber(ARGV[2])
+      local maxQty = tonumber(ARGV[3])
+      local ttlSeconds = tonumber(ARGV[4])
 
-      local function buildCanonicalKey(prodId, modifiers)
-        if not modifiers or #modifiers == 0 then
-          return prodId .. "::"
-        end
-        local refs = {}
-        for _, m in ipairs(modifiers) do
-          table.insert(refs, (m.groupId or "") .. ":" .. (m.optionId or ""))
-        end
-        table.sort(refs)
-        return prodId .. "::" .. table.concat(refs, "|")
-      end
+      ${LUA_BUILD_CANONICAL_KEY}
+
+      local newItem = cjson.decode(newItemJson)
+      local targetCanonicalKey = buildCanonicalKey(newItem.productId, newItem.modifiers, newItem.notes)
 
       local raw = redis.call('HGETALL', cartKey)
       local matchField = nil
@@ -127,7 +140,7 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
         local field = raw[i]
         local val = raw[i+1]
         local parsed = cjson.decode(val)
-        local key = buildCanonicalKey(parsed.productId, parsed.modifiers)
+        local key = buildCanonicalKey(parsed.productId, parsed.modifiers, parsed.notes)
         if key == targetCanonicalKey then
           matchField = field
           matchedItem = parsed
@@ -140,11 +153,7 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
         if newQty > maxQty then
           return cjson.encode({ status = 'MAX_QUANTITY_EXCEEDED', currentQuantity = matchedItem.quantity, requestedQuantity = inputQty, maxQuantity = maxQty })
         end
-        local newItem = cjson.decode(newItemJson)
         matchedItem.quantity = newQty
-        if newItem.notes and newItem.notes ~= "" then
-          matchedItem.notes = newItem.notes
-        end
         local deltasCents = 0
         if matchedItem.modifiers then
           for _, m in ipairs(matchedItem.modifiers) do
@@ -162,7 +171,6 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
         if inputQty > maxQty then
           return cjson.encode({ status = 'MAX_QUANTITY_EXCEEDED', currentQuantity = 0, requestedQuantity = inputQty, maxQuantity = maxQty })
         end
-        local newItem = cjson.decode(newItemJson)
         redis.call('HSET', cartKey, newItem.cartItemId, newItemJson)
         if ttlSeconds and ttlSeconds > 0 then
           redis.call('EXPIRE', cartKey, ttlSeconds)
@@ -175,7 +183,6 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
       luaScript,
       1,
       cartKey,
-      canonicalKey,
       itemJson,
       inputQuantity,
       maxQuantity,
@@ -405,17 +412,7 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
         return cjson.encode({ status = 'NOT_FOUND' })
       end
 
-      local function buildCanonicalKey(prodId, modifiers)
-        if not modifiers or #modifiers == 0 then
-          return prodId .. "::"
-        end
-        local refs = {}
-        for _, m in ipairs(modifiers) do
-          table.insert(refs, (m.groupId or "") .. ":" .. (m.optionId or ""))
-        end
-        table.sort(refs)
-        return prodId .. "::" .. table.concat(refs, "|")
-      end
+      ${LUA_BUILD_CANONICAL_KEY}
 
       local rawLive = redis.call('HGETALL', cartKey)
       local liveItems = {}
@@ -429,9 +426,9 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
 
       -- Pass 1: verify no line exceeds 99
       for _, rItem in ipairs(res.items or {}) do
-        local rCanon = buildCanonicalKey(rItem.productId, rItem.modifiers)
+        local rCanon = buildCanonicalKey(rItem.productId, rItem.modifiers, rItem.notes)
         for _, live in ipairs(liveItems) do
-          local lCanon = buildCanonicalKey(live.item.productId, live.item.modifiers)
+          local lCanon = buildCanonicalKey(live.item.productId, live.item.modifiers, live.item.notes)
           if live.field == rItem.cartItemId or lCanon == rCanon then
             local totalQty = (live.item.quantity or 0) + (rItem.quantity or 0)
             if totalQty > 99 then
@@ -443,10 +440,10 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
 
       -- Pass 2: merge or restore
       for _, rItem in ipairs(res.items or {}) do
-        local rCanon = buildCanonicalKey(rItem.productId, rItem.modifiers)
+        local rCanon = buildCanonicalKey(rItem.productId, rItem.modifiers, rItem.notes)
         local matched = false
         for _, live in ipairs(liveItems) do
-          local lCanon = buildCanonicalKey(live.item.productId, live.item.modifiers)
+          local lCanon = buildCanonicalKey(live.item.productId, live.item.modifiers, live.item.notes)
           if live.field == rItem.cartItemId or lCanon == rCanon then
             matched = true
             local newQty = (live.item.quantity or 0) + (rItem.quantity or 0)
