@@ -198,8 +198,8 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
   };
 
   const hasOrderInProgress = useMemo(() => {
-    const all = [...sessionOrders, ...(confirmedOrder ? [confirmedOrder] : [])];
-    return all.some((o) => ['PLACED', 'CONFIRMED', 'IN_KITCHEN'].includes(o.status));
+    const orders = sessionOrders.length > 0 ? sessionOrders : confirmedOrder ? [confirmedOrder] : [];
+    return orders.some((o) => ['PLACED', 'CONFIRMED', 'IN_KITCHEN'].includes(o.status));
   }, [sessionOrders, confirmedOrder]);
 
   const handleCallWaiter = async (customNote?: string) => {
@@ -490,7 +490,11 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
             }}
           >
             <StatusChip label="Mesero avisado" tone="ok" />
-            <span>{waiterMessage}</span>
+            <span>
+              {waiterMessage === 'Mesero avisado. Tu pedido sigue en preparación' && !hasOrderInProgress
+                ? 'Mesero avisado. En breve se acercará a tu mesa'
+                : waiterMessage}
+            </span>
           </div>
         )}
 
