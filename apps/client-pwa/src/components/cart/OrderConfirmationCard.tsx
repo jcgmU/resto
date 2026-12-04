@@ -85,6 +85,8 @@ export function OrderConfirmationCard({
   }, [order]);
 
   const statusInfo = mapOrderStatusToProgress(currentOrder.status);
+  const isPaidViaCheckout =
+    currentOrder.status === 'CANCELLED' && currentOrder.cancelReason === 'checkout';
 
   // Polling silencioso cada ~5s a getOrder(order.id), deteniéndose en estados terminales
   useEffect(() => {
@@ -141,18 +143,24 @@ export function OrderConfirmationCard({
           {formatOrderNumber(currentOrder.id)}
         </h3>
         <StatusChip
-          label={ORDER_STATUS_LABELS[currentOrder.status] || currentOrder.status}
-          tone={statusInfo.chipTone}
+          label={
+            isPaidViaCheckout
+              ? 'Pagado'
+              : ORDER_STATUS_LABELS[currentOrder.status] || currentOrder.status
+          }
+          tone={isPaidViaCheckout ? 'ok' : statusInfo.chipTone}
         />
       </div>
 
-      <div style={{ padding: 'var(--bento-spacing-xs) 0' }}>
-        <ProgressNodes
-          steps={PROGRESS_STEPS}
-          current={statusInfo.current}
-          problemSegment={statusInfo.problemSegment}
-        />
-      </div>
+      {!isPaidViaCheckout && (
+        <div style={{ padding: 'var(--bento-spacing-xs) 0' }}>
+          <ProgressNodes
+            steps={PROGRESS_STEPS}
+            current={statusInfo.current}
+            problemSegment={statusInfo.problemSegment}
+          />
+        </div>
+      )}
 
       <p
         style={{
@@ -162,7 +170,7 @@ export function OrderConfirmationCard({
           fontFamily: 'var(--bento-font-body, inherit)',
         }}
       >
-        {statusInfo.description}
+        {isPaidViaCheckout ? 'Este pedido se cobró con tu cuenta' : statusInfo.description}
       </p>
 
       {currentOrder.delayMinutes && currentOrder.delayMinutes > 0 ? (
@@ -234,7 +242,7 @@ export function OrderConfirmationCard({
         </button>
       </div>
 
-      {statusInfo.problemSegment !== undefined && (
+      {!isPaidViaCheckout && statusInfo.problemSegment !== undefined && (
         <div
           role="alert"
           style={{

@@ -324,4 +324,68 @@ describe('U14: B6 seguimiento/polling + B7 pedir cuenta + B8 pago guest', () => 
     expect(screen.queryByText(/^pagar$/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /pedir la cuenta/i })).toBeInTheDocument();
   });
+
+  test('U3: pedido CANCELLED con cancelReason="checkout" se muestra como Pagado (tono ok), sin barra de progreso ni alerta y sin polling; CANCELLED sin motivo sigue como Cancelado', async () => {
+    jest.useFakeTimers();
+    const getOrderSpy = jest.spyOn(PwaApiClient, 'getOrder');
+
+    try {
+      const paidOrder: OrderDTO = {
+        id: 'ord-paid-u3',
+        tenantId: 'tenant-u14',
+        sessionId: 'sess-u14',
+        tableId: 'tb-u14',
+        status: 'CANCELLED',
+        cancelReason: 'checkout',
+        total: 35000,
+        items: [],
+        createdAt: new Date().toISOString(),
+      };
+
+      const { container, unmount } = render(
+        <OrderConfirmationCard order={paidOrder} pollIntervalMs={5000} />
+      );
+
+      const chip = container.querySelector('[data-component="status-chip"]');
+      expect(chip).toHaveTextContent('Pagado');
+      expect(chip).toHaveAttribute('data-tone', 'ok');
+      expect(screen.getByText('Este pedido se cobró con tu cuenta')).toBeInTheDocument();
+      expect(container.querySelector('[data-component="progress-nodes"]')).toBeNull();
+      expect(screen.queryByText('En cocina')).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Pedido cancelado/i)).not.toBeInTheDocument();
+
+      await act(async () => {
+        jest.advanceTimersByTime(15000);
+      });
+      expect(getOrderSpy).not.toHaveBeenCalled();
+
+      unmount();
+
+      const trulyCancelledOrder: OrderDTO = {
+        id: 'ord-cancel-u3',
+        tenantId: 'tenant-u14',
+        sessionId: 'sess-u14',
+        tableId: 'tb-u14',
+        status: 'CANCELLED',
+        cancelReason: null,
+        total: 18000,
+        items: [],
+        createdAt: new Date().toISOString(),
+      };
+
+      const { container: cancelContainer } = render(
+        <OrderConfirmationCard order={trulyCancelledOrder} pollIntervalMs={5000} />
+      );
+
+      const cancelChip = cancelContainer.querySelector('[data-component="status-chip"]');
+      expect(cancelChip).toHaveTextContent('Cancelado');
+      expect(cancelChip).toHaveAttribute('data-tone', 'error');
+      expect(cancelContainer.querySelector('[data-problem="true"]')).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent(/Pedido cancelado/i);
+    } finally {
+      getOrderSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
 });
