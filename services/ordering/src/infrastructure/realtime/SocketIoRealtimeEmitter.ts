@@ -9,7 +9,10 @@ interface DecodedToken {
   tenantId?: string;
   role?: string;
   sessionId?: string;
+  exp?: number;
 }
+
+const MAX_TIMEOUT_MS = 2147483647;
 
 export class SocketIoRealtimeEmitter implements RealtimeEmitter {
   public io: SocketIoServer;
@@ -56,6 +59,45 @@ export class SocketIoRealtimeEmitter implements RealtimeEmitter {
       } catch (err) {
         next(new Error('Authentication error: invalid token'));
       }
+    });
+
+    this.ordersNamespace.on('connection', (socket: Socket) => {
+      const user = socket.data?.user as DecodedToken | undefined;
+      if (typeof user?.exp !== 'number' || !Number.isFinite(user.exp)) {
+        return;
+      }
+
+      const expMs = user.exp * 1000;
+      let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const clearExpiryTimer = () => {
+        if (expiryTimer !== null) {
+          clearTimeout(expiryTimer);
+          expiryTimer = null;
+        }
+      };
+
+      const scheduleDisconnect = () => {
+        const remainingMs = Math.max(0, expMs - Date.now());
+        if (remainingMs === 0) {
+          socket.disconnect(true);
+          return;
+        }
+
+        const stepMs = Math.min(remainingMs, MAX_TIMEOUT_MS);
+        expiryTimer = setTimeout(() => {
+          expiryTimer = null;
+          if (Date.now() >= expMs) {
+            socket.disconnect(true);
+          } else if (socket.connected) {
+            scheduleDisconnect();
+          }
+        }, stepMs);
+        expiryTimer.unref?.();
+      };
+
+      socket.once('disconnect', clearExpiryTimer);
+      scheduleDisconnect();
     });
   }
 

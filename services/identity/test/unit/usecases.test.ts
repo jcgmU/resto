@@ -216,6 +216,21 @@ describe('A. Identity — unitarios de casos de uso (Tests 1-10)', () => {
         expect.objectContaining({ code: 'INVALID_CREDENTIALS' } as Partial<DomainError>)
       );
     });
+
+    test('8b. O6: RefreshSession emite el access token con el nuevo rol tras actualizar el usuario en el repositorio', async () => {
+      const userRepo = new InMemoryUserRepository();
+      const refreshRepo = new InMemoryRefreshTokenRepository();
+      const useCase = new RefreshSessionUseCaseImpl(userRepo, refreshRepo, new FakeTokenIssuer());
+
+      const userRecord = userRepo.users.find((u) => u.id === 'u-valid');
+      expect(userRecord?.role).toBe('ADMIN');
+      if (userRecord) {
+        userRecord.role = 'MANAGER';
+      }
+
+      const tokens = await useCase.execute({ refreshToken: 'valid-refresh-token' });
+      expect(tokens.accessToken).toBe('jwt_u-valid_tenant-default_MANAGER');
+    });
   });
 
   describe('InviteUser (Tests 9-10)', () => {
