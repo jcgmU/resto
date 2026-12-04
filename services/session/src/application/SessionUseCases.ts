@@ -181,7 +181,7 @@ export class RequestBillSessionUseCaseImpl {
     private readonly ttlSeconds: number = 3600
   ) {}
 
-  async execute(input: { tenantId: string; sessionId: string }): Promise<TableSessionDTO> {
+  async execute(input: { tenantId: string; sessionId: string; note?: string }): Promise<TableSessionDTO> {
     const session = await this.sessionRepo.findById(input.tenantId, input.sessionId);
     if (!session) {
       throw new DomainError('SESSION_NOT_FOUND', `SESSION_NOT_FOUND: Sesión ${input.sessionId} no encontrada`);
@@ -203,11 +203,13 @@ export class RequestBillSessionUseCaseImpl {
 
     if (this.orderingServiceCall) {
       try {
+        const trimmedNote = typeof input.note === 'string' ? input.note.trim() : undefined;
         await this.orderingServiceCall.createServiceCall({
           tenantId: input.tenantId,
           sessionId: input.sessionId,
           tableId: session.tableId,
           type: 'BILL_REQUEST',
+          ...(trimmedNote ? { note: trimmedNote } : {}),
         });
       } catch (err: any) {
         console.warn(`[RequestBillSessionUseCase] Error al crear ServiceCall BILL_REQUEST en ordering: ${err?.message || err}`);

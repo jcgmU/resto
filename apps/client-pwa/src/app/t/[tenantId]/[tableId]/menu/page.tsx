@@ -282,11 +282,11 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
     try {
       setRequestingBill(true);
       setBillError(null);
-      await PwaApiClient.requestBill(PwaApiClient.session?.sessionId);
-      await PwaApiClient.createServiceCall({
-        type: 'BILL_REQUEST',
-        note: preferredPaymentMethod === 'CARD' ? 'Preferencia: Tarjeta datáfono' : 'Preferencia: Efectivo',
-      }).catch(() => {});
+      const paymentNote =
+        preferredPaymentMethod === 'CARD'
+          ? 'Preferencia: Tarjeta datáfono'
+          : 'Preferencia: Efectivo';
+      await PwaApiClient.requestBill(PwaApiClient.session?.sessionId, paymentNote);
       setBillRequested(true);
     } catch (err: any) {
       setBillError(mapPwaErrorMessage(err, 'Error al solicitar la cuenta. Por favor, reintenta.'));

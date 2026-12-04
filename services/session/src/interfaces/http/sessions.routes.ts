@@ -123,9 +123,13 @@ export function createSessionsRouter(deps: {
         }
       }
 
+      const rawNote = typeof req.body?.note === 'string' ? req.body.note.trim() : undefined;
+      const note = rawNote ? rawNote : undefined;
+
       const result = await requestBillSessionUseCase.execute({
         tenantId,
         sessionId: req.params.id,
+        ...(note !== undefined ? { note } : {}),
       });
       res.status(200).json(result);
     } catch (err) {

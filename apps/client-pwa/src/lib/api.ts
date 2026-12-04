@@ -368,19 +368,20 @@ export class PwaApiClient {
     return res.json();
   }
 
-  static async requestBill(sessionIdOrTableId?: string): Promise<any> {
+  static async requestBill(sessionIdOrTableId?: string, note?: string): Promise<any> {
     const effectiveSessionId = PwaApiClient.session?.sessionId || sessionIdOrTableId;
     if (!effectiveSessionId) {
       throw new Error('No hay una sesión activa para solicitar la cuenta');
     }
     const baseUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
+    const body = note !== undefined ? { note } : {};
     const res = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(effectiveSessionId)}/bill-request`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(PwaApiClient.guestToken ? { Authorization: `Bearer ${PwaApiClient.guestToken}` } : {}),
       },
-      body: JSON.stringify({}),
+      body: JSON.stringify(body),
     });
     PwaApiClient.checkAuthExpired(res);
     if (!res.ok) {
