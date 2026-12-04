@@ -1033,4 +1033,109 @@ describe('U4: Pantallas de mesero y helper — reintentar sin duplicar ni pisar 
     });
     expect(server.cartsBySession['sess-d-tbl2']).toHaveLength(0);
   });
+
+  test('G (REVIEW-E): Cambiar Mesa while the order is being sent must not drop items', async () => {
+    const server = createMockServer({ staffOpenSessionId: 'sess-e' });
+    const base = global.fetch as any;
+    global.fetch = (async (url: any, o: any = {}) => {
+      if (o.method === 'POST' && String(url).includes('/v1/cart/items') && String(o.body).includes('prod-2')) {
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      return base(url, o);
+    }) as any;
+    render(<WaiterTerminalPage />);
+    await waitFor(() => expect(screen.getByTestId('table-card-tbl-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('table-card-tbl-1'));
+    await waitFor(() => expect(screen.getByTestId('step-2-menu')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('btn-add-product-prod-1'));
+    fireEvent.click(screen.getByTestId('btn-add-product-prod-2'));
+    fireEvent.click(screen.getByText(/Revisar Pedido/i));
+    await waitFor(() => expect(screen.getByTestId('step-3-review')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('btn-send-to-kitchen'));
+    await waitFor(() => expect(server.cartsBySession['sess-e']?.length).toBe(1));
+    const step1Btn = screen.getByRole('button', { name: /Seleccionar Mesa/i });
+    expect(step1Btn).toBeDisabled();
+    fireEvent.click(step1Btn);
+    await waitFor(() => expect(server.confirmedCarts.length).toBe(1), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('order-success-feedback')).toBeInTheDocument());
+    expect(server.confirmedCarts[0].map((l) => l.productId)).toEqual(['prod-1', 'prod-2']);
+  });
+
+  test('H (terminal-mesero/page.tsx): pulsar ✕ mientras se envia la comanda no cierra ni borra productos', async () => {
+    const server = createMockServer({ staffOpenSessionId: 'sess-h' });
+    const base = global.fetch as any;
+    global.fetch = (async (url: any, o: any = {}) => {
+      if (o.method === 'POST' && String(url).includes('/v1/cart/items') && String(o.body).includes('prod-2')) {
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      return base(url, o);
+    }) as any;
+
+    render(<TerminalMeseroPage />);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /Abrir y Pedir/i }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole('button', { name: /Abrir y Pedir/i })[0]);
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+    const addButtons = screen.getAllByRole('button', { name: /\+ Agregar/i });
+    fireEvent.click(addButtons[0]);
+    fireEvent.click(addButtons[1]);
+    fireEvent.click(screen.getByRole('button', { name: /Enviar a Cocina/i }));
+
+    await waitFor(() => expect(server.cartsBySession['sess-h']?.length).toBe(1));
+    const closeBtn = screen.getByRole('button', { name: /Cancelar/i });
+    expect(closeBtn).toBeDisabled();
+    fireEvent.click(closeBtn);
+
+    await waitFor(() => expect(server.confirmedCarts.length).toBe(1), { timeout: 3000 });
+    expect(server.confirmedCarts[0].map((l) => l.productId)).toEqual(['prod-1', 'prod-2']);
+  });
+
+  test('I: si el envio falla, los botones de salida en ambas pantallas se reactivan y salir limpia el carrito', async () => {
+    // 1. meseros/page.tsx
+    const serverMeseros = createMockServer({
+      staffOpenSessionId: 'sess-i-m',
+      confirmFailuresRemaining: 1,
+    });
+    const { unmount } = render(<WaiterTerminalPage />);
+    await waitFor(() => expect(screen.getByTestId('table-card-tbl-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('table-card-tbl-1'));
+    await waitFor(() => expect(screen.getByTestId('step-2-menu')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('btn-add-product-prod-1'));
+    fireEvent.click(screen.getByText(/Revisar Pedido/i));
+    await waitFor(() => expect(screen.getByTestId('step-3-review')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('btn-send-to-kitchen'));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Error temporal al confirmar comanda/i);
+    });
+
+    const step1Btn = screen.getByRole('button', { name: /Seleccionar Mesa/i });
+    expect(step1Btn).toBeEnabled();
+    fireEvent.click(step1Btn);
+    await waitFor(() => expect(screen.getByTestId('step-1-tables')).toBeInTheDocument());
+    await waitFor(() => expect(serverMeseros.cartsBySession['sess-i-m']).toHaveLength(0));
+    unmount();
+
+    // 2. terminal-mesero/page.tsx
+    const serverTerminal = createMockServer({
+      staffOpenSessionId: 'sess-i-t',
+      confirmFailuresRemaining: 1,
+    });
+    render(<TerminalMeseroPage />);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /Abrir y Pedir/i }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole('button', { name: /Abrir y Pedir/i })[0]);
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+    const addButtons = screen.getAllByRole('button', { name: /\+ Agregar/i });
+    fireEvent.click(addButtons[0]);
+    fireEvent.click(screen.getByRole('button', { name: /Enviar a Cocina/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Error temporal al confirmar comanda/i)).toBeInTheDocument();
+    });
+
+    const closeBtn = screen.getByRole('button', { name: /Cancelar/i });
+    expect(closeBtn).toBeEnabled();
+    fireEvent.click(closeBtn);
+    await waitFor(() => expect(screen.queryByText(/Tomar Pedido/i)).not.toBeInTheDocument());
+    await waitFor(() => expect(serverTerminal.cartsBySession['sess-i-t']).toHaveLength(0));
+  });
 });

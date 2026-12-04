@@ -294,6 +294,7 @@ export default function TerminalMeseroPage() {
   };
 
   const handleCloseOrderModal = async () => {
+    if (isSubmittingOrder) return;
     if (successTimeoutRef.current) {
       clearTimeout(successTimeoutRef.current);
       successTimeoutRef.current = null;
@@ -527,12 +528,14 @@ export default function TerminalMeseroPage() {
               <button
                 type="button"
                 aria-label="Cancelar"
+                disabled={isSubmittingOrder}
                 onClick={handleCloseOrderModal}
                 style={{
                   background: 'none',
                   border: 'none',
                   fontSize: '1.25rem',
-                  cursor: 'pointer',
+                  cursor: isSubmittingOrder ? 'not-allowed' : 'pointer',
+                  opacity: isSubmittingOrder ? 0.5 : 1,
                   color: 'var(--bento-text-muted)',
                 }}
               >

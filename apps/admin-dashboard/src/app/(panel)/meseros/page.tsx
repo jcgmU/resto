@@ -340,6 +340,7 @@ export default function WaiterTerminalPage() {
   // Abandonar comanda tras fallo o volver a Paso 1 limpiando ítems pendientes del mesero sin bloquear
   // y conservando siempre productos y notas de la comanda en pantalla.
   const handleAbandonToStep1 = async () => {
+    if (isSubmitting) return;
     const sessionToDiscard = activeSessionId;
     setError(null);
     setCurrentStep(1);
@@ -568,6 +569,7 @@ export default function WaiterTerminalPage() {
           >
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={handleAbandonToStep1}
               style={{
                 flex: 1,
@@ -578,7 +580,8 @@ export default function WaiterTerminalPage() {
                 gap: '0.5rem',
                 borderRadius: 'var(--bento-inner-radius)',
                 border: 'none',
-                cursor: 'pointer',
+                cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                opacity: isSubmitting ? 0.5 : 1,
                 fontWeight: currentStep === 1 ? 600 : 500,
                 fontSize: '0.875rem',
                 backgroundColor:
@@ -911,6 +914,7 @@ export default function WaiterTerminalPage() {
                 <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
                   <button
                     type="button"
+                    disabled={isSubmitting}
                     onClick={handleAbandonToStep1}
                     style={{
                       minHeight: '44px',
@@ -921,7 +925,8 @@ export default function WaiterTerminalPage() {
                       color: 'var(--bento-text-muted)',
                       fontSize: '0.8125rem',
                       fontWeight: 500,
-                      cursor: 'pointer',
+                      cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                      opacity: isSubmitting ? 0.5 : 1,
                     }}
                   >
                     Cambiar Mesa
