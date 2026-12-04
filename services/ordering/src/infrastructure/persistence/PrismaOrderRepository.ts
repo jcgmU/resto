@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import {
+  ExpectedOrderState,
   OrderDTO,
   OrderHistoryEventDTO,
   OrderItemDTO,
@@ -8,6 +9,7 @@ import {
   OrderStatus,
   computeOrderOverdue,
 } from '@packages/shared-types';
+import { OrderStatusConflictError } from '../../domain/errors';
 import {
   OrderReservationFencePort,
   ReservationFenceStatus,
@@ -187,23 +189,60 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
     return records.map((r: any) => this.mapToDTO(r));
   }
 
-  async cancel(tenantId: string, id: string, cancelledAt: Date, tx?: any): Promise<OrderDTO> {
+  async cancel(
+    tenantId: string,
+    id: string,
+    cancelledAt: Date,
+    expectedState?: ExpectedOrderState,
+    tx?: any
+  ): Promise<OrderDTO> {
     const run = async (client: any): Promise<OrderDTO> => {
-      const existing = await client.order.findFirst({
-        where: { tenantId, id },
-      });
-      if (!existing) {
-        throw new Error(`Order ${id} not found`);
+      let effectiveExpected = expectedState;
+      if (!effectiveExpected) {
+        const existing = await client.order.findFirst({
+          where: { tenantId, id },
+        });
+        if (!existing) {
+          throw new Error(`Order ${id} not found`);
+        }
+        effectiveExpected = {
+          status: existing.status as OrderStatus,
+          kitchenStatus: (existing.kitchenStatus as OrderStatus | null) ?? null,
+          barStatus: (existing.barStatus as OrderStatus | null) ?? null,
+        };
       }
-      const fromStatus = existing.status;
-      const updated = await client.order.update({
-        where: { id },
+
+      const result = await client.order.updateMany({
+        where: {
+          tenantId,
+          id,
+          status: effectiveExpected.status as any,
+          kitchenStatus: (effectiveExpected.kitchenStatus ?? null) as any,
+          barStatus: (effectiveExpected.barStatus ?? null) as any,
+        },
         data: {
           status: 'CANCELLED' as any,
-          ...(existing.kitchenStatus !== null ? { kitchenStatus: 'CANCELLED' as any } : {}),
-          ...(existing.barStatus !== null ? { barStatus: 'CANCELLED' as any } : {}),
+          ...(effectiveExpected.kitchenStatus != null ? { kitchenStatus: 'CANCELLED' as any } : {}),
+          ...(effectiveExpected.barStatus != null ? { barStatus: 'CANCELLED' as any } : {}),
           cancelledAt,
         },
+      });
+
+      if (result.count === 0) {
+        throw new OrderStatusConflictError();
+      }
+
+      await client.orderStatusEvent.create({
+        data: {
+          orderId: id,
+          fromStatus: effectiveExpected.status,
+          toStatus: 'CANCELLED',
+          occurredAt: cancelledAt,
+        },
+      });
+
+      const updated = await client.order.findFirst({
+        where: { tenantId, id },
         include: {
           items: {
             include: {
@@ -212,15 +251,9 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
           },
         },
       });
-
-      await client.orderStatusEvent.create({
-        data: {
-          orderId: id,
-          fromStatus,
-          toStatus: 'CANCELLED',
-          occurredAt: cancelledAt,
-        },
-      });
+      if (!updated) {
+        throw new Error(`Order ${id} not found`);
+      }
 
       return this.mapToDTO(updated);
     };
@@ -242,6 +275,13 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
     }
 
     const run = async (client: any): Promise<OrderDTO[]> => {
+      const placeholders = orderIds.map((_, idx) => `$${idx + 2}`).join(', ');
+      await client.$queryRawUnsafe(
+        `SELECT "id" FROM "Order" WHERE "tenantId" = $1 AND "id" IN (${placeholders}) ORDER BY "id" FOR UPDATE`,
+        tenantId,
+        ...orderIds
+      );
+
       const existingOrders = await client.order.findMany({
         where: { tenantId, id: { in: orderIds } },
         include: {
@@ -253,9 +293,13 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
         },
       });
 
+      const cancellableStatuses = new Set(['PLACED', 'IN_KITCHEN', 'READY']);
       const updatedOrders: any[] = [];
 
       for (const order of existingOrders) {
+        if (!cancellableStatuses.has(order.status)) {
+          continue;
+        }
         const fromStatus = order.status;
         const updated = await client.order.update({
           where: { id: order.id },
@@ -305,24 +349,56 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
     destMeta?: {
       kitchenStatus?: OrderStatus;
       barStatus?: OrderStatus;
-    }
+    },
+    expectedState?: ExpectedOrderState
   ): Promise<OrderDTO> {
     return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.order.findFirst({
-        where: { tenantId, id },
-      });
-      if (!existing) {
-        throw new Error(`Order ${id} not found`);
+      let effectiveExpected = expectedState;
+      if (!effectiveExpected) {
+        const existing = await tx.order.findFirst({
+          where: { tenantId, id },
+        });
+        if (!existing) {
+          throw new Error(`Order ${id} not found`);
+        }
+        effectiveExpected = {
+          status: existing.status as OrderStatus,
+          kitchenStatus: (existing.kitchenStatus as OrderStatus | null) ?? null,
+          barStatus: (existing.barStatus as OrderStatus | null) ?? null,
+        };
       }
-      const fromStatus = existing.status;
-      const updated = await tx.order.update({
-        where: { id },
+
+      const result = await tx.order.updateMany({
+        where: {
+          tenantId,
+          id,
+          status: effectiveExpected.status as any,
+          kitchenStatus: (effectiveExpected.kitchenStatus ?? null) as any,
+          barStatus: (effectiveExpected.barStatus ?? null) as any,
+        },
         data: {
           status: status as any,
           ...(destMeta?.kitchenStatus ? { kitchenStatus: destMeta.kitchenStatus as any } : {}),
           ...(destMeta?.barStatus ? { barStatus: destMeta.barStatus as any } : {}),
           updatedAt,
         },
+      });
+
+      if (result.count === 0) {
+        throw new OrderStatusConflictError();
+      }
+
+      await tx.orderStatusEvent.create({
+        data: {
+          orderId: id,
+          fromStatus: effectiveExpected.status,
+          toStatus: status,
+          occurredAt: updatedAt,
+        },
+      });
+
+      const updated = await tx.order.findFirst({
+        where: { tenantId, id },
         include: {
           items: {
             include: {
@@ -331,15 +407,9 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
           },
         },
       });
-
-      await tx.orderStatusEvent.create({
-        data: {
-          orderId: id,
-          fromStatus,
-          toStatus: status,
-          occurredAt: updatedAt,
-        },
-      });
+      if (!updated) {
+        throw new Error(`Order ${id} not found`);
+      }
 
       return this.mapToDTO(updated);
     });

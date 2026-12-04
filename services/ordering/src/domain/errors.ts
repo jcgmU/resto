@@ -74,6 +74,12 @@ export class InvalidStatusTransitionError extends DomainError {
   }
 }
 
+export class OrderStatusConflictError extends DomainError {
+  constructor(message = 'El estado de la orden cambió concurrentemente') {
+    super('ORDER_STATUS_CONFLICT', message);
+  }
+}
+
 export class ServiceCallNotFoundError extends DomainError {
   constructor(message = 'Llamada de servicio no encontrada') {
     super('SERVICE_CALL_NOT_FOUND', message);

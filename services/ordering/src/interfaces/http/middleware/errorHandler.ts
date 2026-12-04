@@ -22,6 +22,7 @@ export function errorHandler(
       statusCode = 404;
     else if (
       code === 'INVALID_STATUS_TRANSITION' ||
+      code === 'ORDER_STATUS_CONFLICT' ||
       code === 'SESSION_NOT_ORDERABLE' ||
       code === 'SESSION_NOT_ACTIVE' ||
       code === 'TABLE_MISMATCH' ||

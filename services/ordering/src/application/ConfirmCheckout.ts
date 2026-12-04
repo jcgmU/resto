@@ -360,25 +360,13 @@ export class ConfirmCheckout implements ConfirmCheckoutUseCase {
       }
 
       // 3c. Publicar order.status-changed por cada orden cerrada en checkout (fuera del lock, tras commit)
-      if (this.eventPublisher && !isExisting && pendingOrders.length > 0) {
-        for (const p of pendingOrders) {
-          const cancelled = cancelledOrders.find((c) => c.id === p.id) || {
-            ...p,
-            status: 'CANCELLED' as const,
-            cancelReason: 'checkout',
-            kitchenStatus: p.kitchenStatus ? ('CANCELLED' as const) : undefined,
-            barStatus: p.barStatus ? ('CANCELLED' as const) : undefined,
-            destinationStatus: {
-              ...(p.kitchenStatus ? { kitchen: 'CANCELLED' as const } : {}),
-              ...(p.barStatus ? { bar: 'CANCELLED' as const } : {}),
-            },
-            cancelledAt: cancelTime.toISOString(),
-          };
-
+      if (this.eventPublisher && !isExisting && cancelledOrders.length > 0) {
+        for (const cancelled of cancelledOrders) {
+          const prev = pendingOrders.find((p) => p.id === cancelled.id);
           await this.eventPublisher.publishOrderEvent(tenantId, {
             type: 'order.status-changed',
             order: cancelled,
-            previousStatus: p.status,
+            previousStatus: prev?.status,
             occurredAt: cancelTime.toISOString(),
           });
         }
