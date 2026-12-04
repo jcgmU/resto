@@ -41,7 +41,7 @@ export function ModifierGroupPicker({
       >
         {group.name}{' '}
         {group.isRequired && (
-          <span style={{ color: 'var(--bento-destructive)', fontSize: '0.85em' }}>
+          <span style={{ color: 'var(--bento-text-strong)', fontSize: '0.85em' }}>
             (Obligatorio)
           </span>
         )}

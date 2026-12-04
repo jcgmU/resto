@@ -5,6 +5,7 @@ import { server } from './setup';
 import { PwaApiClient } from '../src/lib/api';
 import { ProductDetailSheet } from '../src/components/ProductDetailSheet';
 import { ModifierGroupPicker } from '../src/components/ModifierGroupPicker';
+import { BENTO_TOKENS } from '@packages/ui-components';
 
 describe('U17: Modificadores completos en PWA (MSW & TDD)', () => {
   beforeEach(() => {
@@ -209,5 +210,52 @@ describe('U17: Modificadores completos en PWA (MSW & TDD)', () => {
       1
     );
     expect(onClose).toHaveBeenCalled();
+  });
+
+  test('U5: la etiqueta "(Obligatorio)" de ModifierGroupPicker cumple contraste >= 4.5:1 sobre rgb(166, 166, 166)', () => {
+    const requiredGroup: any = {
+      id: 'mg-req-u5',
+      name: 'Término',
+      minSelections: 1,
+      maxSelections: 1,
+      isRequired: true,
+      options: [{ id: 'o1', name: 'Medio', priceDelta: 0, isDefault: false }],
+    };
+
+    render(<ModifierGroupPicker group={requiredGroup} />);
+
+    const badge = screen.getByText('(Obligatorio)');
+    const rawColor = badge.style.color;
+    expect(rawColor).toMatch(/^var\(--bento-[a-z0-9-]+\)$/);
+
+    const resolveToken = (val: string): string => {
+      let cur = val.trim();
+      for (let i = 0; i < 5; i++) {
+        const match = cur.match(/^var\((--[a-z0-9-]+)\)$/);
+        if (!match) break;
+        cur = BENTO_TOKENS[match[1]] || '';
+      }
+      return cur;
+    };
+
+    const hex = resolveToken(rawColor);
+    expect(hex).toMatch(/^#[0-9a-fA-F]{6}$/);
+
+    const toLum = (r: number, g: number, b: number) => {
+      const f = (c: number) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    const lumFg = toLum(r, g, b);
+    const lumBg = toLum(166, 166, 166);
+    const ratio = (Math.max(lumFg, lumBg) + 0.05) / (Math.min(lumFg, lumBg) + 0.05);
+
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
   });
 });
