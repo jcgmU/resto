@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { OrderDTO } from '@packages/shared-types';
 import { BentoCard, ProgressNodes, StatusChip, ORDER_STATUS_LABELS, formatOrderNumber } from '@packages/ui-components';
 import { PwaApiClient } from '../../lib/api';
@@ -79,6 +79,11 @@ export function OrderConfirmationCard({
   onAddAnotherOrder,
 }: OrderConfirmationCardProps) {
   const [currentOrder, setCurrentOrder] = useState<OrderDTO>(order);
+  const onOrderUpdateRef = useRef(onOrderUpdate);
+
+  useEffect(() => {
+    onOrderUpdateRef.current = onOrderUpdate;
+  }, [onOrderUpdate]);
 
   useEffect(() => {
     setCurrentOrder(order);
@@ -98,7 +103,7 @@ export function OrderConfirmationCard({
         const updated = await PwaApiClient.getOrder(currentOrder.id);
         if (updated) {
           setCurrentOrder(updated);
-          onOrderUpdate?.(updated);
+          onOrderUpdateRef.current?.(updated);
         }
       } catch {
         // Polling silencioso: ignorar errores transitorios de red
@@ -108,7 +113,7 @@ export function OrderConfirmationCard({
     return () => {
       clearInterval(intervalId);
     };
-  }, [currentOrder.id, statusInfo.isTerminal, onOrderUpdate, pollIntervalMs]);
+  }, [currentOrder.id, statusInfo.isTerminal, pollIntervalMs]);
 
   return (
     <BentoCard
