@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { OrderDTO } from '@packages/shared-types';
 import { BentoCard, ProgressNodes, StatusChip, ORDER_STATUS_LABELS, formatOrderNumber } from '@packages/ui-components';
 import { PwaApiClient } from '../../lib/api';
@@ -7,6 +7,7 @@ export interface OrderConfirmationCardProps {
   order: OrderDTO;
   pollIntervalMs?: number;
   onOrderUpdate?: (order: OrderDTO) => void;
+  onAddAnotherOrder?: () => void;
 }
 
 const PROGRESS_STEPS = ['Recibido', 'En cocina', 'Listo', 'Entregado'];
@@ -75,14 +76,22 @@ export function OrderConfirmationCard({
   order,
   pollIntervalMs = 5000,
   onOrderUpdate,
+  onAddAnotherOrder,
 }: OrderConfirmationCardProps) {
   const [currentOrder, setCurrentOrder] = useState<OrderDTO>(order);
+  const onOrderUpdateRef = useRef(onOrderUpdate);
+
+  useEffect(() => {
+    onOrderUpdateRef.current = onOrderUpdate;
+  }, [onOrderUpdate]);
 
   useEffect(() => {
     setCurrentOrder(order);
   }, [order]);
 
   const statusInfo = mapOrderStatusToProgress(currentOrder.status);
+  const isPaidViaCheckout =
+    currentOrder.status === 'CANCELLED' && currentOrder.cancelReason === 'checkout';
 
   // Polling silencioso cada ~5s a getOrder(order.id), deteniéndose en estados terminales
   useEffect(() => {
@@ -94,7 +103,7 @@ export function OrderConfirmationCard({
         const updated = await PwaApiClient.getOrder(currentOrder.id);
         if (updated) {
           setCurrentOrder(updated);
-          onOrderUpdate?.(updated);
+          onOrderUpdateRef.current?.(updated);
         }
       } catch {
         // Polling silencioso: ignorar errores transitorios de red
@@ -104,7 +113,7 @@ export function OrderConfirmationCard({
     return () => {
       clearInterval(intervalId);
     };
-  }, [currentOrder.id, statusInfo.isTerminal, onOrderUpdate, pollIntervalMs]);
+  }, [currentOrder.id, statusInfo.isTerminal, pollIntervalMs]);
 
   return (
     <BentoCard
@@ -113,7 +122,7 @@ export function OrderConfirmationCard({
         display: 'flex',
         flexDirection: 'column',
         gap: 'var(--bento-spacing-md)',
-        backgroundColor: 'var(--bento-papel)',
+        backgroundColor: 'var(--bento-card-bg-solid)',
         borderRadius: 'var(--bento-card-radius)',
         border: '1px solid var(--bento-border)',
       }}
@@ -139,18 +148,24 @@ export function OrderConfirmationCard({
           {formatOrderNumber(currentOrder.id)}
         </h3>
         <StatusChip
-          label={ORDER_STATUS_LABELS[currentOrder.status] || currentOrder.status}
-          tone={statusInfo.chipTone}
+          label={
+            isPaidViaCheckout
+              ? 'Pagado'
+              : ORDER_STATUS_LABELS[currentOrder.status] || currentOrder.status
+          }
+          tone={isPaidViaCheckout ? 'ok' : statusInfo.chipTone}
         />
       </div>
 
-      <div style={{ padding: 'var(--bento-spacing-xs) 0' }}>
-        <ProgressNodes
-          steps={PROGRESS_STEPS}
-          current={statusInfo.current}
-          problemSegment={statusInfo.problemSegment}
-        />
-      </div>
+      {!isPaidViaCheckout && (
+        <div style={{ padding: 'var(--bento-spacing-xs) 0' }}>
+          <ProgressNodes
+            steps={PROGRESS_STEPS}
+            current={statusInfo.current}
+            problemSegment={statusInfo.problemSegment}
+          />
+        </div>
+      )}
 
       <p
         style={{
@@ -160,16 +175,85 @@ export function OrderConfirmationCard({
           fontFamily: 'var(--bento-font-body, inherit)',
         }}
       >
-        {statusInfo.description}
+        {isPaidViaCheckout ? 'Este pedido se cobró con tu cuenta' : statusInfo.description}
       </p>
 
-      {statusInfo.problemSegment !== undefined && (
+      {currentOrder.delayMinutes && currentOrder.delayMinutes > 0 ? (
+        <div
+          data-testid="order-delay-notice"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '8px 12px',
+            borderRadius: 'var(--bento-inner-radius)',
+            backgroundColor: 'var(--bento-status-reserved-bg)',
+            border: '1px solid var(--bento-border)',
+            color: 'var(--bento-text-strong)',
+            fontSize: '0.8125rem',
+            fontWeight: 500,
+          }}
+        >
+          <span>⏱</span>
+          <span>Demora informada por cocina: +{currentOrder.delayMinutes} min</span>
+        </div>
+      ) : null}
+
+      {/* Información de estado inmutable y opción de agregar más pedidos (U04) */}
+      <div
+        data-testid="order-clarity-actions"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--bento-spacing-xs)',
+          paddingTop: 'var(--bento-spacing-xs)',
+          borderTop: '1px solid var(--bento-border)',
+        }}
+      >
+        <p
+          data-testid="order-locked-notice"
+          style={{
+            margin: 0,
+            fontSize: '0.875rem',
+            color: 'var(--bento-text-muted)',
+            fontFamily: 'var(--bento-font-body, inherit)',
+          }}
+        >
+          Pedido enviado; ya no puede editarse
+        </p>
+
+        <button
+          type="button"
+          onClick={onAddAnotherOrder}
+          data-testid="add-another-order-btn"
+          style={{
+            alignSelf: 'flex-start',
+            minHeight: 'var(--bento-touch-target, 44px)',
+            padding: '0 var(--bento-spacing-md, 16px)',
+            borderRadius: 'var(--bento-pill-radius)',
+            backgroundColor: 'var(--bento-card-bg-solid)',
+            border: '1px solid var(--bento-border)',
+            color: 'var(--bento-text)',
+            fontSize: '0.875rem',
+            fontWeight: 600,
+            cursor: 'pointer',
+            fontFamily: 'var(--bento-font-body, inherit)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          Agregar otro pedido
+        </button>
+      </div>
+
+      {!isPaidViaCheckout && statusInfo.problemSegment !== undefined && (
         <div
           role="alert"
           style={{
             padding: 'var(--bento-spacing-xs) var(--bento-spacing-sm)',
             borderRadius: 'var(--bento-card-radius)',
-            backgroundColor: 'var(--bento-papel)',
+            backgroundColor: 'var(--bento-card-bg-solid)',
             border: '1px solid var(--bento-destructive)',
             color: 'var(--bento-destructive)',
             fontSize: '0.875rem',

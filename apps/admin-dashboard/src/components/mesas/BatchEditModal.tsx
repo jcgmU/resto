@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FOCUSABLE_SELECTOR, TableItem } from './types';
-import { TableUpdatePatch, updateTablesBatch } from '../../lib/tablesApi';
+import type { ZoneDTO } from '@packages/shared-types';
+import { FOCUSABLE_SELECTOR, type TableItem } from './types';
+import { isTableDisabled, type TableUpdatePatch, updateTablesBatch } from '../../lib/tablesApi';
 
 export interface BatchEditModalProps {
   open: boolean;
   tables: TableItem[];
+  zones?: ZoneDTO[];
   initialMode?: 'rename' | 'status';
   onClose: () => void;
   onSuccess: (updated: TableItem[]) => void | Promise<void>;
@@ -13,9 +15,11 @@ export interface BatchEditModalProps {
 interface RowDraft {
   tableId: string;
   originalLabel: string;
-  originalStatus: 'active' | 'inactive';
+  originalStatus: 'AVAILABLE' | 'DISABLED';
   label: string;
-  statusChoice: 'unchanged' | 'active' | 'inactive';
+  statusChoice: 'unchanged' | 'AVAILABLE' | 'DISABLED';
+  zoneIdChoice: string; // 'unchanged' or zone id
+  capacityRaw: string; // '' = unchanged
 }
 
 function normalizeLabelKey(label: string): string {
@@ -25,6 +29,7 @@ function normalizeLabelKey(label: string): string {
 export function BatchEditModal({
   open,
   tables,
+  zones = [],
   initialMode = 'rename',
   onClose,
   onSuccess,
@@ -44,9 +49,11 @@ export function BatchEditModal({
       tables.map((t) => ({
         tableId: t.tableId,
         originalLabel: t.label,
-        originalStatus: t.status === 'inactive' ? 'inactive' : 'active',
+        originalStatus: isTableDisabled(t) ? 'DISABLED' : 'AVAILABLE',
         label: t.label,
         statusChoice: 'unchanged',
+        zoneIdChoice: 'unchanged',
+        capacityRaw: '',
       }))
     );
     setPrefix('Mesa');
@@ -112,6 +119,13 @@ export function BatchEditModal({
         const key = normalizeLabelKey(trimmed);
         counts.set(key, (counts.get(key) ?? 0) + 1);
       }
+
+      if (r.capacityRaw.trim() !== '' && !rowErrors.has(r.tableId)) {
+        const parsedCap = Number(r.capacityRaw.trim());
+        if (!Number.isInteger(parsedCap) || parsedCap < 1) {
+          rowErrors.set(r.tableId, 'La capacidad debe ser un entero positivo');
+        }
+      }
     }
 
     const duplicateKeys = new Set<string>();
@@ -158,12 +172,22 @@ export function BatchEditModal({
     );
   };
 
-  const handleGlobalStatus = (targetStatus: 'active' | 'inactive' | 'unchanged') => {
+  const handleGlobalStatus = (targetStatus: 'AVAILABLE' | 'DISABLED' | 'unchanged') => {
     clearServerConflicts();
     setRows((prev) =>
       prev.map((row) => ({
         ...row,
         statusChoice: targetStatus,
+      }))
+    );
+  };
+
+  const handleGlobalZone = (targetZoneId: string) => {
+    clearServerConflicts();
+    setRows((prev) =>
+      prev.map((row) => ({
+        ...row,
+        zoneIdChoice: targetZoneId,
       }))
     );
   };
@@ -177,12 +201,30 @@ export function BatchEditModal({
 
   const handleRowStatusChange = (
     tableId: string,
-    newChoice: 'unchanged' | 'active' | 'inactive'
+    newChoice: 'unchanged' | 'AVAILABLE' | 'DISABLED'
   ) => {
     clearServerConflicts();
     setRows((prev) =>
       prev.map((row) =>
         row.tableId === tableId ? { ...row, statusChoice: newChoice } : row
+      )
+    );
+  };
+
+  const handleRowZoneChange = (tableId: string, newZoneId: string) => {
+    clearServerConflicts();
+    setRows((prev) =>
+      prev.map((row) =>
+        row.tableId === tableId ? { ...row, zoneIdChoice: newZoneId } : row
+      )
+    );
+  };
+
+  const handleRowCapacityChange = (tableId: string, newCapacity: string) => {
+    clearServerConflicts();
+    setRows((prev) =>
+      prev.map((row) =>
+        row.tableId === tableId ? { ...row, capacityRaw: newCapacity } : row
       )
     );
   };
@@ -197,11 +239,18 @@ export function BatchEditModal({
     const updates: TableUpdatePatch[] = rows.map((row) => {
       const effectiveStatus =
         row.statusChoice === 'unchanged' ? row.originalStatus : row.statusChoice;
-      return {
+      const patch: TableUpdatePatch = {
         tableId: row.tableId,
         label: row.label.trim().normalize('NFC'),
         status: effectiveStatus,
       };
+      if (row.zoneIdChoice !== 'unchanged' && row.zoneIdChoice !== '') {
+        patch.zoneId = row.zoneIdChoice;
+      }
+      if (row.capacityRaw.trim() !== '') {
+        patch.capacity = Number(row.capacityRaw.trim());
+      }
+      return patch;
     });
 
     try {
@@ -289,22 +338,24 @@ export function BatchEditModal({
       style={{
         position: 'fixed',
         inset: 0,
-        backgroundColor: 'color-mix(in srgb, var(--bento-tinta) 45%, transparent)',
+        backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
+        backdropFilter: 'blur(4px)',
+        WebkitBackdropFilter: 'blur(4px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 50,
+        zIndex: 1000,
         padding: '16px',
       }}
     >
       <div
         style={{
-          backgroundColor: 'var(--bento-papel)',
+          backgroundColor: 'var(--bento-card-bg-solid)',
           color: 'var(--bento-text)',
           padding: '24px',
           borderRadius: 'var(--bento-card-radius)',
           width: '100%',
-          maxWidth: '640px',
+          maxWidth: '680px',
           maxHeight: '90vh',
           overflowY: 'auto',
           boxShadow: 'var(--bento-card-shadow)',
@@ -324,9 +375,9 @@ export function BatchEditModal({
             style={{
               margin: 0,
               fontSize: '1.25rem',
-              fontWeight: 700,
+              fontWeight: 600,
               fontFamily: 'var(--bento-font-heading)',
-              color: 'var(--bento-text)',
+              color: 'var(--bento-text-strong)',
             }}
           >
             Editar {tables.length} {tables.length === 1 ? 'mesa' : 'mesas'} en lote
@@ -353,9 +404,9 @@ export function BatchEditModal({
             role="alert"
             style={{
               padding: '10px 14px',
-              backgroundColor: 'var(--bento-papel)',
-              color: 'var(--bento-destructive)',
-              border: '1px solid var(--bento-destructive)',
+              backgroundColor: 'var(--bento-note-item-bg)',
+              color: 'var(--bento-status-occupied-text)',
+              border: '1px solid var(--bento-status-occupied)',
               borderRadius: 'var(--bento-inner-radius)',
               marginBottom: '16px',
               fontSize: '0.875rem',
@@ -365,12 +416,12 @@ export function BatchEditModal({
           </div>
         )}
 
-        <form onSubmit={handleSubmit}>
+        <form noValidate onSubmit={handleSubmit}>
           {/* Bloque de renombrado por patrón */}
           <div
             style={{
               padding: '14px',
-              backgroundColor: 'var(--bento-hueso)',
+              backgroundColor: 'var(--bento-subtle)',
               borderRadius: 'var(--bento-inner-radius)',
               border: '1px solid var(--bento-border)',
               marginBottom: '14px',
@@ -381,7 +432,7 @@ export function BatchEditModal({
                 fontSize: '0.85rem',
                 fontWeight: 700,
                 marginBottom: '10px',
-                color: 'var(--bento-text)',
+                color: 'var(--bento-text-strong)',
               }}
             >
               Renombrado rápido por patrón
@@ -417,9 +468,10 @@ export function BatchEditModal({
                     padding: '8px 10px',
                     borderRadius: 'var(--bento-inner-radius)',
                     border: '1px solid var(--bento-border)',
-                    backgroundColor: 'var(--bento-papel)',
+                    backgroundColor: 'var(--bento-card-bg-solid)',
                     color: 'var(--bento-text)',
                     boxSizing: 'border-box',
+                    fontFamily: 'var(--bento-font-body)',
                   }}
                 />
               </div>
@@ -448,9 +500,10 @@ export function BatchEditModal({
                     padding: '8px 10px',
                     borderRadius: 'var(--bento-inner-radius)',
                     border: '1px solid var(--bento-border)',
-                    backgroundColor: 'var(--bento-papel)',
+                    backgroundColor: 'var(--bento-card-bg-solid)',
                     color: 'var(--bento-text)',
                     boxSizing: 'border-box',
+                    fontFamily: 'var(--bento-font-body)',
                   }}
                 />
               </div>
@@ -461,13 +514,14 @@ export function BatchEditModal({
                 style={{
                   minHeight: '38px',
                   padding: '0 14px',
-                  backgroundColor: 'var(--bento-tinta)',
-                  color: 'var(--bento-papel)',
-                  border: '1px solid var(--bento-tinta)',
+                  backgroundColor: 'var(--bento-primary)',
+                  color: 'var(--bento-card-bg-solid)',
+                  border: '1px solid var(--bento-primary)',
                   borderRadius: 'var(--bento-pill-radius)',
                   cursor: 'pointer',
                   fontWeight: 600,
                   fontSize: '0.85rem',
+                  fontFamily: 'var(--bento-font-body)',
                 }}
               >
                 Aplicar patrón a seleccionadas
@@ -475,7 +529,7 @@ export function BatchEditModal({
             </div>
           </div>
 
-          {/* Acción rápida global de estado */}
+          {/* Acción rápida global de estado y zona */}
           <div
             style={{
               display: 'flex',
@@ -496,38 +550,72 @@ export function BatchEditModal({
             </span>
             <button
               type="button"
-              onClick={() => handleGlobalStatus('active')}
+              onClick={() => handleGlobalStatus('AVAILABLE')}
               style={{
                 minHeight: '34px',
                 padding: '0 12px',
-                backgroundColor: 'var(--bento-papel)',
-                color: 'var(--bento-text)',
-                border: '1px solid var(--bento-border)',
+                backgroundColor: 'var(--bento-status-available-bg)',
+                color: 'var(--bento-status-available-text)',
+                border: '1px solid var(--bento-status-available)',
                 borderRadius: 'var(--bento-pill-radius)',
                 cursor: 'pointer',
                 fontSize: '0.8rem',
                 fontWeight: 600,
+                fontFamily: 'var(--bento-font-body)',
               }}
             >
               Marcar todas como Activas
             </button>
             <button
               type="button"
-              onClick={() => handleGlobalStatus('inactive')}
+              onClick={() => handleGlobalStatus('DISABLED')}
               style={{
                 minHeight: '34px',
                 padding: '0 12px',
-                backgroundColor: 'var(--bento-papel)',
+                backgroundColor: 'var(--bento-subtle)',
                 color: 'var(--bento-text)',
                 border: '1px solid var(--bento-border)',
                 borderRadius: 'var(--bento-pill-radius)',
                 cursor: 'pointer',
                 fontSize: '0.8rem',
                 fontWeight: 600,
+                fontFamily: 'var(--bento-font-body)',
               }}
             >
               Marcar todas como Deshabilitadas
             </button>
+
+            {zones.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginLeft: 'auto' }}>
+                <label
+                  htmlFor="batch-global-zone-select"
+                  style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--bento-text)' }}
+                >
+                  Zona para todas:
+                </label>
+                <select
+                  id="batch-global-zone-select"
+                  defaultValue="unchanged"
+                  onChange={(e) => handleGlobalZone(e.target.value)}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 'var(--bento-inner-radius)',
+                    border: '1px solid var(--bento-border)',
+                    backgroundColor: 'var(--bento-subtle)',
+                    color: 'var(--bento-text)',
+                    fontSize: '0.8rem',
+                    fontFamily: 'var(--bento-font-body)',
+                  }}
+                >
+                  <option value="unchanged">Sin cambio</option>
+                  {zones.map((z) => (
+                    <option key={z.id} value={z.id}>
+                      {z.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Lista de filas */}
@@ -555,9 +643,11 @@ export function BatchEditModal({
                     padding: '10px 12px',
                     borderRadius: 'var(--bento-inner-radius)',
                     border: hasIssue
-                      ? '1px solid var(--bento-destructive)'
+                      ? '1px solid var(--bento-status-occupied)'
                       : '1px solid var(--bento-border)',
-                    backgroundColor: 'var(--bento-papel)',
+                    backgroundColor: hasIssue
+                      ? 'var(--bento-note-item-bg)'
+                      : 'var(--bento-subtle)',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '6px',
@@ -571,7 +661,7 @@ export function BatchEditModal({
                       flexWrap: 'wrap',
                     }}
                   >
-                    <div style={{ flex: '1 1 200px' }}>
+                    <div style={{ flex: '1 1 180px' }}>
                       <label
                         htmlFor={`batch-row-label-${row.tableId}`}
                         style={{
@@ -595,14 +685,15 @@ export function BatchEditModal({
                           padding: '8px 10px',
                           borderRadius: 'var(--bento-inner-radius)',
                           border: '1px solid var(--bento-border)',
-                          backgroundColor: 'var(--bento-papel)',
+                          backgroundColor: 'var(--bento-card-bg-solid)',
                           color: 'var(--bento-text)',
                           boxSizing: 'border-box',
+                          fontFamily: 'var(--bento-font-body)',
                         }}
                       />
                     </div>
 
-                    <div style={{ width: '170px' }}>
+                    <div style={{ width: '150px' }}>
                       <label
                         htmlFor={`batch-row-status-${row.tableId}`}
                         style={{
@@ -620,7 +711,7 @@ export function BatchEditModal({
                         onChange={(e) =>
                           handleRowStatusChange(
                             row.tableId,
-                            e.target.value as 'unchanged' | 'active' | 'inactive'
+                            e.target.value as 'unchanged' | 'AVAILABLE' | 'DISABLED'
                           )
                         }
                         style={{
@@ -628,15 +719,86 @@ export function BatchEditModal({
                           padding: '8px 10px',
                           borderRadius: 'var(--bento-inner-radius)',
                           border: '1px solid var(--bento-border)',
-                          backgroundColor: 'var(--bento-papel)',
+                          backgroundColor: 'var(--bento-card-bg-solid)',
                           color: 'var(--bento-text)',
                           boxSizing: 'border-box',
+                          fontFamily: 'var(--bento-font-body)',
                         }}
                       >
                         <option value="unchanged">Sin cambio</option>
-                        <option value="active">Activa</option>
-                        <option value="inactive">Deshabilitada</option>
+                        <option value="AVAILABLE">Activa</option>
+                        <option value="DISABLED">Deshabilitada</option>
                       </select>
+                    </div>
+
+                    {zones.length > 0 && (
+                      <div style={{ width: '150px' }}>
+                        <label
+                          htmlFor={`batch-row-zone-${row.tableId}`}
+                          style={{
+                            display: 'block',
+                            fontSize: '0.75rem',
+                            color: 'var(--bento-text-muted)',
+                            marginBottom: '2px',
+                          }}
+                        >
+                          Zona ({row.originalLabel})
+                        </label>
+                        <select
+                          id={`batch-row-zone-${row.tableId}`}
+                          value={row.zoneIdChoice}
+                          onChange={(e) => handleRowZoneChange(row.tableId, e.target.value)}
+                          style={{
+                            width: '100%',
+                            padding: '8px 10px',
+                            borderRadius: 'var(--bento-inner-radius)',
+                            border: '1px solid var(--bento-border)',
+                            backgroundColor: 'var(--bento-card-bg-solid)',
+                            color: 'var(--bento-text)',
+                            boxSizing: 'border-box',
+                            fontFamily: 'var(--bento-font-body)',
+                          }}
+                        >
+                          <option value="unchanged">Sin cambio</option>
+                          {zones.map((z) => (
+                            <option key={z.id} value={z.id}>
+                              {z.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div style={{ width: '100px' }}>
+                      <label
+                        htmlFor={`batch-row-capacity-${row.tableId}`}
+                        style={{
+                          display: 'block',
+                          fontSize: '0.75rem',
+                          color: 'var(--bento-text-muted)',
+                          marginBottom: '2px',
+                        }}
+                      >
+                        Capacidad ({row.originalLabel})
+                      </label>
+                      <input
+                        id={`batch-row-capacity-${row.tableId}`}
+                        type="number"
+                        min={1}
+                        placeholder="Igual"
+                        value={row.capacityRaw}
+                        onChange={(e) => handleRowCapacityChange(row.tableId, e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '8px 10px',
+                          borderRadius: 'var(--bento-inner-radius)',
+                          border: '1px solid var(--bento-border)',
+                          backgroundColor: 'var(--bento-card-bg-solid)',
+                          color: 'var(--bento-text)',
+                          boxSizing: 'border-box',
+                          fontFamily: 'var(--bento-font-body)',
+                        }}
+                      />
                     </div>
                   </div>
 
@@ -644,7 +806,7 @@ export function BatchEditModal({
                     <div
                       style={{
                         fontSize: '0.78rem',
-                        color: 'var(--bento-destructive)',
+                        color: 'var(--bento-status-occupied-text)',
                         fontWeight: 600,
                       }}
                     >
@@ -663,7 +825,7 @@ export function BatchEditModal({
               style={{
                 minHeight: '44px',
                 padding: '0 18px',
-                backgroundColor: 'transparent',
+                backgroundColor: 'var(--bento-card-bg-solid)',
                 color: 'var(--bento-text)',
                 border: '1px solid var(--bento-border)',
                 borderRadius: 'var(--bento-pill-radius)',
@@ -680,9 +842,9 @@ export function BatchEditModal({
               style={{
                 minHeight: '44px',
                 padding: '0 20px',
-                backgroundColor: 'var(--bento-tinta)',
-                color: 'var(--bento-papel)',
-                border: '1px solid var(--bento-tinta)',
+                backgroundColor: 'var(--bento-primary)',
+                color: 'var(--bento-card-bg-solid)',
+                border: '1px solid var(--bento-primary)',
                 borderRadius: 'var(--bento-pill-radius)',
                 cursor: !validation.isValid || saving ? 'not-allowed' : 'pointer',
                 opacity: !validation.isValid || saving ? 0.6 : 1,

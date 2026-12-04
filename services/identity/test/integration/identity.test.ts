@@ -168,23 +168,57 @@ describe('B. Identity — integración HTTP (Tests 11-15)', () => {
   });
 
   describe('U2 endpoints: GET /identity/users, PATCH, disable, enable, reset-password', () => {
-    test('17. GET /identity/users 200 para ADMIN del tenant; 403 para MANAGER/STAFF; sin passwordHash', async () => {
-      const forbiddenRes = await request(app)
-        .get('/identity/users')
+    test('17. GET /identity/users 200 para ADMIN y MANAGER (M solo lectura); 403 para STAFF/WAITER/CASHIER/MONITOR; 401 sin cabecera; sin passwordHash', async () => {
+      const unauthRes = await request(app).get('/identity/users');
+      expect(unauthRes.status).toBe(401);
+
+      for (const deniedRole of ['STAFF', 'WAITER', 'CASHIER', 'MONITOR']) {
+        const forbiddenRes = await request(app)
+          .get('/identity/users')
+          .set('x-tenant-id', 't-456')
+          .set('x-user-role', deniedRole);
+        expect(forbiddenRes.status).toBe(403);
+      }
+
+      for (const allowedRole of ['ADMIN', 'MANAGER', 'manager']) {
+        const res = await request(app)
+          .get('/identity/users')
+          .set('x-tenant-id', 't-456')
+          .set('x-user-role', allowedRole);
+        expect(res.status).toBe(200);
+        expect(Array.isArray(res.body)).toBe(true);
+        expect(res.body.length).toBeGreaterThanOrEqual(1);
+        for (const u of res.body) {
+          expect(u.passwordHash).toBeUndefined();
+        }
+      }
+
+      // MANAGER es solo lectura: mutaciones de equipo devuelven 403
+      const mgrPatch = await request(app)
+        .patch('/identity/users/any-id')
+        .set('x-tenant-id', 't-456')
+        .set('x-user-role', 'MANAGER')
+        .send({ displayName: 'No Allowed' });
+      expect(mgrPatch.status).toBe(403);
+
+      const mgrDisable = await request(app)
+        .post('/identity/users/any-id/disable')
         .set('x-tenant-id', 't-456')
         .set('x-user-role', 'MANAGER');
-      expect(forbiddenRes.status).toBe(403);
+      expect(mgrDisable.status).toBe(403);
 
-      const res = await request(app)
-        .get('/identity/users')
+      const mgrEnable = await request(app)
+        .post('/identity/users/any-id/enable')
         .set('x-tenant-id', 't-456')
-        .set('x-user-role', 'ADMIN');
-      expect(res.status).toBe(200);
-      expect(Array.isArray(res.body)).toBe(true);
-      expect(res.body.length).toBeGreaterThanOrEqual(1);
-      for (const u of res.body) {
-        expect(u.passwordHash).toBeUndefined();
-      }
+        .set('x-user-role', 'MANAGER');
+      expect(mgrEnable.status).toBe(403);
+
+      const mgrReset = await request(app)
+        .post('/identity/users/any-id/reset-password')
+        .set('x-tenant-id', 't-456')
+        .set('x-user-role', 'MANAGER')
+        .send({ password: 'newpassword123' });
+      expect(mgrReset.status).toBe(403);
     });
 
     test('18. PATCH /identity/users/:id actualiza rol/nombre; 403 auto-cambio rol de admin; 404 otro tenant', async () => {
@@ -443,5 +477,194 @@ describe('B. Identity — integración HTTP (Tests 11-15)', () => {
       expect(refresh2.body.accessToken).toBeDefined();
       expect(refresh2.body.refreshToken).toBeDefined();
     });
+  });
+
+  test('23. POST /identity/users con password crea usuario activo con rol WAITER', async () => {
+    const res = await request(app)
+      .post('/identity/users')
+      .set('x-tenant-id', 't-456')
+      .set('x-user-role', 'ADMIN')
+      .send({
+        email: 'mesero.real@bistro.com',
+        displayName: 'Carlos Mesero Real',
+        role: 'WAITER',
+        password: 'password123',
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.role).toBe('WAITER');
+    expect(res.body.status).toBe('ACTIVE');
+    expect(res.body.displayName).toBe('Carlos Mesero Real');
+  });
+
+  test('24. POST /identity/users con rol MONITOR valida monitorKind kitchen/bar y password >= 8', async () => {
+    const errRes = await request(app)
+      .post('/identity/users')
+      .set('x-tenant-id', 't-456')
+      .set('x-user-role', 'ADMIN')
+      .send({
+        email: 'monitor.nokind@bistro.com',
+        displayName: 'Monitor Sin Tipo',
+        role: 'MONITOR',
+        password: 'password123',
+      });
+    expect(errRes.status).toBe(400);
+
+    const shortPassRes = await request(app)
+      .post('/identity/users')
+      .set('x-tenant-id', 't-456')
+      .set('x-user-role', 'ADMIN')
+      .send({
+        email: 'monitor.short@bistro.com',
+        displayName: 'Monitor Corto',
+        role: 'MONITOR',
+        monitorKind: 'bar',
+        password: 'pass',
+      });
+    expect(shortPassRes.status).toBe(400);
+
+    const okRes = await request(app)
+      .post('/identity/users')
+      .set('x-tenant-id', 't-456')
+      .set('x-user-role', 'ADMIN')
+      .send({
+        email: 'monitor.bar@bistro.com',
+        displayName: 'Monitor Bar',
+        role: 'MONITOR',
+        monitorKind: 'bar',
+        password: 'password123',
+      });
+    expect(okRes.status).toBe(201);
+    expect(okRes.body.role).toBe('MONITOR');
+    expect(okRes.body.status).toBe('ACTIVE');
+    expect(okRes.body.monitorKind).toBe('bar');
+  });
+
+  test('25. POST /identity/users con rol CASHIER crea usuario con rol CASHIER', async () => {
+    const res = await request(app)
+      .post('/identity/users')
+      .set('x-tenant-id', 't-456')
+      .set('x-user-role', 'ADMIN')
+      .send({
+        email: 'caja.real@bistro.com',
+        displayName: 'Cajero Principal',
+        role: 'CASHIER',
+        password: 'password123',
+      });
+    expect(res.status).toBe(201);
+    expect(res.body.role).toBe('CASHIER');
+    expect(res.body.status).toBe('ACTIVE');
+  });
+
+  test('26. PATCH /identity/users/:id soporta WAITER/CASHIER/MONITOR (+monitorKind), rechaza ADMIN y normaliza rol header', async () => {
+    const createRes = await request(app)
+      .post('/identity/users')
+      .set('x-tenant-id', 't-patch-ext')
+      .set('x-user-role', 'admin')
+      .send({
+        email: 'ext.member@bistro.com',
+        displayName: 'Miembro Ext',
+        password: 'password123',
+        role: 'WAITER',
+      });
+    expect(createRes.status).toBe(201);
+    const targetId = createRes.body.id;
+
+    // MONITOR sin monitorKind -> 400
+    const badMonitor = await request(app)
+      .patch(`/identity/users/${targetId}`)
+      .set('x-tenant-id', 't-patch-ext')
+      .set('x-user-id', 'admin-ext')
+      .set('x-user-role', 'admin')
+      .send({ role: 'MONITOR' });
+    expect(badMonitor.status).toBe(400);
+
+    // MONITOR con monitorKind -> 200
+    const okMonitor = await request(app)
+      .patch(`/identity/users/${targetId}`)
+      .set('x-tenant-id', 't-patch-ext')
+      .set('x-user-id', 'admin-ext')
+      .set('x-user-role', 'admin')
+      .send({ role: 'MONITOR', monitorKind: 'kitchen' });
+    expect(okMonitor.status).toBe(200);
+    expect(okMonitor.body.role).toBe('MONITOR');
+    expect(okMonitor.body.monitorKind).toBe('kitchen');
+
+    // Destino ADMIN -> 400
+    const adminDest = await request(app)
+      .patch(`/identity/users/${targetId}`)
+      .set('x-tenant-id', 't-patch-ext')
+      .set('x-user-id', 'admin-ext')
+      .set('x-user-role', 'ADMIN')
+      .send({ role: 'ADMIN' });
+    expect(adminDest.status).toBe(400);
+
+    // CASHIER limpia monitorKind -> 200
+    const okCashier = await request(app)
+      .patch(`/identity/users/${targetId}`)
+      .set('x-tenant-id', 't-patch-ext')
+      .set('x-user-id', 'admin-ext')
+      .set('x-user-role', 'ADMIN')
+      .send({ role: 'CASHIER' });
+    expect(okCashier.status).toBe(200);
+    expect(okCashier.body.role).toBe('CASHIER');
+    expect(okCashier.body.monitorKind).toBeNull();
+  });
+
+  test('27. POST /auth/change-password rechaza GUEST con 403', async () => {
+    const res = await request(app)
+      .post('/auth/change-password')
+      .set('x-user-id', 'guest-session')
+      .set('x-user-role', 'guest')
+      .send({
+        currentPassword: 'password123',
+        newPassword: 'newpassword123',
+      });
+    expect(res.status).toBe(403);
+  });
+
+  test('28. GET /tenant/settings (H7) devuelve settings completos a A/M/S/W/C/MON y solo operatingMode a G/CU', async () => {
+    for (const fullRole of ['ADMIN', 'MANAGER', 'STAFF', 'WAITER', 'CASHIER', 'MONITOR', 'monitor']) {
+      const res = await request(app)
+        .get('/tenant/settings')
+        .set('x-tenant-id', 'tenant-default')
+        .set('x-user-role', fullRole);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        operatingMode: 'hybrid',
+        estimatedPrepMinutes: 18,
+        invoiceMode: 'simple',
+      });
+    }
+
+    for (const publicRole of ['GUEST', 'guest', 'CUSTOMER', '']) {
+      const req = request(app)
+        .get('/v1/tenant/settings')
+        .set('x-tenant-id', 'tenant-default');
+      if (publicRole) {
+        req.set('x-user-role', publicRole);
+      }
+      const res = await req;
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        operatingMode: 'hybrid',
+      });
+    }
+
+    // PATCH solo ADMIN o MANAGER
+    const deniedPatch = await request(app)
+      .patch('/tenant/settings')
+      .set('x-tenant-id', 'tenant-default')
+      .set('x-user-role', 'MONITOR')
+      .send({ estimatedPrepMinutes: 25 });
+    expect(deniedPatch.status).toBe(403);
+
+    const mgrPatch = await request(app)
+      .patch('/v1/tenant/settings')
+      .set('x-tenant-id', 'tenant-default')
+      .set('x-user-role', 'manager')
+      .send({ estimatedPrepMinutes: 25 });
+    expect(mgrPatch.status).toBe(200);
+    expect(mgrPatch.body.estimatedPrepMinutes).toBe(25);
   });
 });

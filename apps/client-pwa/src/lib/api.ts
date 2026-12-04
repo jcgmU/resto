@@ -25,6 +25,46 @@ export interface MenuResult {
 const GUEST_TOKEN_KEY = 'resto_guest_token';
 const GUEST_SESSION_KEY = 'resto_guest_session';
 
+const PWA_ERROR_MESSAGES: Record<string, string> = {
+  SESSION_NOT_ORDERABLE: 'La cuenta ya fue solicitada y no se pueden agregar más pedidos.',
+  TABLE_MISMATCH: 'Tu sesión no corresponde a esta mesa. Escanea nuevamente el código QR de tu mesa.',
+  SESSION_NOT_ACTIVE: 'Esta sesión ya fue pagada o cerrada. Escanea nuevamente el código QR si deseas iniciar un nuevo pedido.',
+  CART_BUSY: 'Estamos procesando tu pedido. Intenta de nuevo en un momento.',
+};
+
+/**
+ * Maps known API error codes to clear user-facing Spanish messages.
+ */
+export function mapPwaErrorMessage(err: any, fallback: string): string {
+  const code = err?.code;
+  if (typeof code === 'string' && PWA_ERROR_MESSAGES[code]) {
+    return PWA_ERROR_MESSAGES[code];
+  }
+  return err?.message || fallback;
+}
+
+async function buildApiError(
+  res: any,
+  fallbackMessage: string
+): Promise<Error & { status: number; code: string }> {
+  let data: any = {};
+  if (typeof res?.json === 'function') {
+    data = await res.json().catch(() => ({}));
+  } else if (typeof res?.text === 'function') {
+    const raw = await res.text().catch(() => '');
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch {
+      data = raw ? { message: raw } : {};
+    }
+  }
+  const message = data?.message || data?.error?.message || fallbackMessage;
+  const err = new Error(message) as Error & { status: number; code: string };
+  err.status = res?.status;
+  err.code = data?.code || data?.error?.code || 'UNKNOWN';
+  return err;
+}
+
 function getStoredGuestToken(): string | null {
   if (typeof window !== 'undefined' && window.sessionStorage) {
     return window.sessionStorage.getItem(GUEST_TOKEN_KEY);
@@ -50,6 +90,29 @@ export class PwaApiClient {
   private static _guestToken: string | null = getStoredGuestToken();
   private static _session: any | null = getStoredSession();
 
+  private static authListeners = new Set<(hasToken: boolean) => void>();
+
+  static subscribeAuth(listener: (hasToken: boolean) => void): () => void {
+    this.authListeners.add(listener);
+    return () => {
+      this.authListeners.delete(listener);
+    };
+  }
+
+  static notifyAuthChange(): void {
+    const hasToken = Boolean(this.guestToken);
+    this.authListeners.forEach((listener) => {
+      try {
+        listener(hasToken);
+      } catch {
+        // ignore listener errors
+      }
+    });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('resto:guest-auth-change', { detail: { hasToken } }));
+    }
+  }
+
   static get guestToken(): string | null {
     if (this._guestToken === null && typeof window !== 'undefined' && window.sessionStorage) {
       this._guestToken = window.sessionStorage.getItem(GUEST_TOKEN_KEY);
@@ -66,6 +129,7 @@ export class PwaApiClient {
         window.sessionStorage.removeItem(GUEST_TOKEN_KEY);
       }
     }
+    this.notifyAuthChange();
   }
 
   static get session(): any | null {
@@ -96,12 +160,14 @@ export class PwaApiClient {
   static clearAuth(): void {
     this.guestToken = null;
     this.session = null;
+    this.notifyAuthChange();
   }
 
   static checkAuthExpired(res: { status: number }): void {
     if (res.status === 401) {
       PwaApiClient.guestToken = null;
       PwaApiClient.session = null;
+      PwaApiClient.notifyAuthChange();
       const err: any = new Error('Tu sesión ha expirado. Por favor, escanea nuevamente el código QR de tu mesa.');
       err.status = 401;
       err.code = 'UNAUTHORIZED';
@@ -117,12 +183,10 @@ export class PwaApiClient {
       body: JSON.stringify(params),
     });
 
-    const data = await res.json();
     if (!res.ok) {
-      const err = new Error(data.message || 'Error abriendo sesión');
-      (err as any).code = data.code || 'UNKNOWN';
-      throw err;
+      throw await buildApiError(res, 'Error abriendo sesión');
     }
+    const data = await res.json();
 
     PwaApiClient.guestToken = data.guestToken;
     PwaApiClient.session = data.session;
@@ -213,9 +277,7 @@ export class PwaApiClient {
     });
     PwaApiClient.checkAuthExpired(res);
     if (!res.ok) {
-      const err = new Error(await res.text());
-      (err as any).status = res.status;
-      throw err;
+      throw await buildApiError(res, 'Error al obtener el carrito');
     }
     return res.json();
   }
@@ -249,10 +311,7 @@ export class PwaApiClient {
     });
     PwaApiClient.checkAuthExpired(res);
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      const err = new Error(data.message || 'Error al agregar al carrito');
-      (err as any).status = res.status;
-      throw err;
+      throw await buildApiError(res, 'Error al agregar al carrito');
     }
     return res.json();
   }
@@ -269,10 +328,7 @@ export class PwaApiClient {
     });
     PwaApiClient.checkAuthExpired(res);
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      const err = new Error(data.message || 'Error al actualizar cantidad');
-      (err as any).status = res.status;
-      throw err;
+      throw await buildApiError(res, 'Error al actualizar cantidad');
     }
     return res.json();
   }
@@ -287,15 +343,15 @@ export class PwaApiClient {
     });
     PwaApiClient.checkAuthExpired(res);
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      const err = new Error(data.message || 'Error al eliminar item del carrito');
-      (err as any).status = res.status;
-      throw err;
+      throw await buildApiError(res, 'Error al eliminar item del carrito');
     }
     return res.json();
   }
 
-  static async confirmOrder(tableId: string): Promise<any> {
+  static async confirmOrder(paramsOrTableId: string | { tableId?: string; notes?: string }): Promise<any> {
+    const body = typeof paramsOrTableId === 'string'
+      ? { tableId: paramsOrTableId }
+      : { tableId: paramsOrTableId?.tableId, ...(paramsOrTableId?.notes ? { notes: paramsOrTableId.notes } : {}) };
     const baseUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
     const res = await fetch(`${baseUrl}/v1/cart/confirm`, {
       method: 'POST',
@@ -303,63 +359,42 @@ export class PwaApiClient {
         'Content-Type': 'application/json',
         ...(PwaApiClient.guestToken ? { Authorization: `Bearer ${PwaApiClient.guestToken}` } : {}),
       },
-      body: JSON.stringify({ tableId }),
+      body: JSON.stringify(body),
     });
     PwaApiClient.checkAuthExpired(res);
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      const err = new Error(data.message || 'Error al confirmar pedido');
-      (err as any).status = res.status;
-      throw err;
+      throw await buildApiError(res, 'Error al confirmar pedido');
     }
     return res.json();
   }
 
-  static async checkout(params: { sessionId: string; tableId: string; method?: string }): Promise<any> {
+  static async requestBill(sessionIdOrTableId?: string, note?: string): Promise<any> {
+    const effectiveSessionId = PwaApiClient.session?.sessionId || sessionIdOrTableId;
+    if (!effectiveSessionId) {
+      throw new Error('No hay una sesión activa para solicitar la cuenta');
+    }
     const baseUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
-    const res = await fetch(`${baseUrl}/v1/checkout/confirm`, {
+    const body = note !== undefined ? { note } : {};
+    const res = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(effectiveSessionId)}/bill-request`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(PwaApiClient.guestToken ? { Authorization: `Bearer ${PwaApiClient.guestToken}` } : {}),
       },
-      body: JSON.stringify({
-        sessionId: params.sessionId,
-        tableId: params.tableId,
-        method: params.method || 'CASH',
-      }),
+      body: JSON.stringify(body),
     });
     PwaApiClient.checkAuthExpired(res);
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      const err = new Error(data.message || 'Error en checkout');
-      (err as any).status = res.status;
-      throw err;
+      throw await buildApiError(res, 'Error al solicitar la cuenta');
     }
-    return res.json();
-  }
-
-  static async requestBill(tableId: string): Promise<any> {
-    const baseUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
-    const res = await fetch(`${baseUrl}/v1/service-calls`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(PwaApiClient.guestToken ? { Authorization: `Bearer ${PwaApiClient.guestToken}` } : {}),
-      },
-      body: JSON.stringify({
-        tableId,
-        note: 'Cuenta por favor',
-      }),
-    });
-    PwaApiClient.checkAuthExpired(res);
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      const err = new Error(data.message || data.error?.message || 'Error al solicitar la cuenta');
-      (err as any).status = res.status;
-      throw err;
+    const data = await res.json().catch(() => ({}));
+    if (PwaApiClient.session) {
+      PwaApiClient.session = {
+        ...PwaApiClient.session,
+        status: 'billRequested',
+      };
     }
-    return res.json();
+    return data;
   }
 
   static async getOrder(orderId: string): Promise<any> {
@@ -372,12 +407,69 @@ export class PwaApiClient {
     });
     PwaApiClient.checkAuthExpired(res);
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      const err = new Error(data.message || 'Error al obtener orden');
-      (err as any).status = res.status;
-      throw err;
+      throw await buildApiError(res, 'Error al obtener orden');
     }
     return res.json();
+  }
+
+  static async getOrders(): Promise<any[]> {
+    const baseUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
+    const res = await fetch(`${baseUrl}/v1/orders`, {
+      method: 'GET',
+      headers: {
+        ...(PwaApiClient.guestToken ? { Authorization: `Bearer ${PwaApiClient.guestToken}` } : {}),
+      },
+    });
+    PwaApiClient.checkAuthExpired(res);
+    if (!res.ok) {
+      throw await buildApiError(res, 'Error al obtener órdenes');
+    }
+    const data = await res.json().catch(() => []);
+    return Array.isArray(data) ? data : [];
+  }
+
+  static async getTenantSettings(): Promise<{ operatingMode?: string; [key: string]: any }> {
+    const baseUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
+    try {
+      const res = await fetch(`${baseUrl}/v1/tenant/settings`, {
+        method: 'GET',
+        headers: {
+          ...(PwaApiClient.guestToken ? { Authorization: `Bearer ${PwaApiClient.guestToken}` } : {}),
+        },
+      });
+      if (!res.ok) {
+        return { operatingMode: 'hybrid' };
+      }
+      return await res.json().catch(() => ({ operatingMode: 'hybrid' }));
+    } catch {
+      return { operatingMode: 'hybrid' };
+    }
+  }
+
+  static async createServiceCall(params?: { type?: string; note?: string; tableId?: string }): Promise<any> {
+    const baseUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
+    const body: Record<string, any> = {
+      type: params?.type || 'WAITER_CALL',
+      ...(params?.note ? { note: params.note } : {}),
+      ...(params?.tableId ? { tableId: params.tableId } : {}),
+    };
+    const res = await fetch(`${baseUrl}/v1/service-calls`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(PwaApiClient.guestToken ? { Authorization: `Bearer ${PwaApiClient.guestToken}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    PwaApiClient.checkAuthExpired(res);
+    if (!res.ok) {
+      throw await buildApiError(res, 'Error al llamar al mesero');
+    }
+    return res.json().catch(() => ({}));
+  }
+
+  static async callWaiter(reason?: string): Promise<any> {
+    return PwaApiClient.createServiceCall({ type: 'WAITER_CALL', note: reason });
   }
 
   static async request(url: string, options: any = {}): Promise<any> {
@@ -393,9 +485,9 @@ export class PwaApiClient {
     const isJson = res.headers.get('content-type')?.includes('application/json');
     const data = isJson ? await res.json() : await res.text();
     if (!res.ok) {
-      const error: any = new Error(data?.message || 'Error en la petición');
+      const error: any = new Error(data?.message || data?.error?.message || 'Error en la petición');
       error.status = res.status;
-      error.code = data?.code || 'UNKNOWN';
+      error.code = data?.code || data?.error?.code || 'UNKNOWN';
       throw error;
     }
     return { status: res.status, data };

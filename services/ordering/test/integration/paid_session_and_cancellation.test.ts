@@ -179,7 +179,7 @@ describe('U4: Paid Session, Concurrency & Cancellation Integration', () => {
       expect(await orderRepo.listBySession(tenantId, sessionId)).toHaveLength(0);
     });
 
-    it('rejects confirm if session is closed according to sessionService', async () => {
+    it('rejects confirm with 409 SESSION_NOT_ORDERABLE if session is closed according to sessionService', async () => {
       sessionService.getSession = jest.fn().mockResolvedValue({
         sessionId,
         tenantId,
@@ -210,10 +210,10 @@ describe('U4: Paid Session, Concurrency & Cancellation Integration', () => {
         .send({ tableId });
 
       expect(res.status).toBe(409);
-      expect(res.body.error?.code).toBe('SESSION_NOT_ACTIVE');
+      expect(res.body.error?.code).toBe('SESSION_NOT_ORDERABLE');
     });
 
-    it('rejects confirm with 400 VALIDATION_ERROR on table or tenant mismatch', async () => {
+    it('rejects confirm with 409 TABLE_MISMATCH on table mismatch', async () => {
       sessionService.getSession = jest.fn().mockResolvedValue({
         sessionId,
         tenantId,
@@ -243,8 +243,8 @@ describe('U4: Paid Session, Concurrency & Cancellation Integration', () => {
         .set('x-session-id', sessionId)
         .send({ tableId: 'table-mismatch' });
 
-      expect(res.status).toBe(400);
-      expect(res.body.error?.code).toBe('VALIDATION_ERROR');
+      expect(res.status).toBe(409);
+      expect(res.body.error?.code).toBe('TABLE_MISMATCH');
     });
 
     it('returns 502 SESSION_UNREACHABLE if session service fails network transport', async () => {

@@ -2,16 +2,26 @@ import { UseCase } from '../common/UseCase';
 import {
   TenantDTO,
   UserDTO,
+  UserRole,
+  MonitorKind,
+  InvoiceMode,
   AuthTokens,
   AccessTokenClaims,
   RegisterTenantRequest,
   RegisterTenantResult,
+  OperatingMode,
 } from './dtos';
+
+export interface IdentitySettingsPort {
+  getOperatingMode(tenantId: string): Promise<OperatingMode>;
+  getEstimatedPrepMinutes(tenantId: string): Promise<number>;
+}
 
 export interface TenantRepository {
   findById(id: string): Promise<TenantDTO | null>;
   findBySlug(slug: string): Promise<TenantDTO | null>;
   save(tenant: TenantDTO): Promise<TenantDTO>;
+  updateSettings(id: string, settings: { operatingMode?: string; estimatedPrepMinutes?: number; invoiceMode?: string }): Promise<TenantDTO>;
   delete?(id: string): Promise<void>;
 }
 
@@ -28,6 +38,10 @@ export interface RefreshTokenRepository {
   save(userId: string, tokenHash: string, expiresAt: Date): Promise<void>;
   findValidByHash(tokenHash: string): Promise<{ id: string; userId: string } | null>;
   revoke(id: string): Promise<void>;
+  rotate(
+    oldTokenHash: string,
+    newToken: { tokenHash: string; expiresAt: Date }
+  ): Promise<{ userId: string }>;
   revokeAllForUser?(userId: string): Promise<void>;
 }
 
@@ -42,9 +56,18 @@ export interface TokenIssuer {
 }
 
 // Casos de uso (firmas)
+export interface InviteUserInput {
+  tenantId: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  password?: string;
+  monitorKind?: MonitorKind | string;
+}
+
 export type RegisterTenantUseCase = UseCase<RegisterTenantRequest, RegisterTenantResult>;
 export type LoginUseCase = UseCase<{ email: string; password: string; tenantSlug?: string }, { user: UserDTO; tokens: AuthTokens }>;
 export type RefreshSessionUseCase = UseCase<{ refreshToken: string }, AuthTokens>;
-export type InviteUserUseCase = UseCase<{ tenantId: string; email: string; displayName: string; role: 'MANAGER' | 'STAFF'; password?: string }, UserDTO>;
-export type CreateTeamMemberUseCase = UseCase<{ tenantId: string; email: string; displayName: string; role: 'MANAGER' | 'STAFF'; password: string }, UserDTO>;
+export type InviteUserUseCase = UseCase<InviteUserInput, UserDTO>;
+export type CreateTeamMemberUseCase = UseCase<{ tenantId: string; email: string; displayName: string; role: UserRole; password: string; monitorKind?: MonitorKind | string }, UserDTO>;
 export type ChangePasswordUseCase = UseCase<{ userId: string; currentPassword: string; newPassword: string }, void>;

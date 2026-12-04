@@ -8,12 +8,36 @@ import * as tablesApi from '../src/lib/tablesApi';
 import type { TableItem } from '../src/components/mesas/types';
 
 const sampleTables: TableItem[] = [
-  { tableId: 'tbl-1', label: 'Mesa 1', status: 'active', createdAt: '2026-10-27T10:00:00Z' },
-  { tableId: 'tbl-2', label: 'Mesa 2', status: 'active', createdAt: '2026-10-27T10:00:00Z' },
-  { tableId: 'tbl-3', label: 'Mesa 3', status: 'inactive', createdAt: '2026-10-27T10:00:00Z' },
+  {
+    tableId: 'tbl-1',
+    label: 'Mesa 1',
+    status: 'AVAILABLE',
+    lifecycle: 'active',
+    zoneId: 'zone-1',
+    capacity: 4,
+    createdAt: '2026-10-27T10:00:00Z',
+  },
+  {
+    tableId: 'tbl-2',
+    label: 'Mesa 2',
+    status: 'OCCUPIED',
+    lifecycle: 'active',
+    zoneId: 'zone-1',
+    capacity: 2,
+    createdAt: '2026-10-27T10:00:00Z',
+  },
+  {
+    tableId: 'tbl-3',
+    label: 'Mesa 3',
+    status: 'DISABLED',
+    lifecycle: 'inactive',
+    zoneId: 'zone-1',
+    capacity: 6,
+    createdAt: '2026-10-27T10:00:00Z',
+  },
 ];
 
-describe('U8 - Selección múltiple, BulkActionBar y DeleteTablesDialog', () => {
+describe('U8 + U9 - Selección múltiple, BulkActionBar y DeleteTablesDialog (Q4)', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
   });
@@ -157,12 +181,21 @@ describe('U8 - Selección múltiple, BulkActionBar y DeleteTablesDialog', () => 
   });
 
   describe('DeleteTablesDialog', () => {
-    test('muestra advertencia previa cuando alguna mesa seleccionada está en occupiedTableIds', () => {
+    test('muestra advertencia previa cuando alguna mesa seleccionada está ocupada o reservada', () => {
+      const reservedTable: TableItem = {
+        tableId: 'tbl-res',
+        label: 'Mesa 4',
+        status: 'RESERVED',
+        lifecycle: 'active',
+        createdAt: '2026-10-27T10:00:00Z',
+      };
+
       render(
         <DeleteTablesDialog
           open={true}
-          tablesToDelete={[sampleTables[0], sampleTables[1]]}
+          tablesToDelete={[sampleTables[0], sampleTables[1], reservedTable]}
           occupiedTableIds={new Set(['tbl-2'])}
+          reservedTableIds={new Set(['tbl-res'])}
           onClose={jest.fn()}
           onCompleted={jest.fn()}
         />
@@ -171,9 +204,9 @@ describe('U8 - Selección múltiple, BulkActionBar y DeleteTablesDialog', () => 
       expect(screen.getByRole('dialog')).toBeInTheDocument();
       expect(screen.getByText('Mesa 1')).toBeInTheDocument();
       expect(screen.getByText('Mesa 2')).toBeInTheDocument();
-      expect(
-        screen.getByText(/no podrán eliminarse hasta cerrar su sesión/i)
-      ).toBeInTheDocument();
+      expect(screen.getByText('Mesa 4')).toBeInTheDocument();
+      expect(screen.getByText(/no podrán eliminarse hasta cerrar su sesión/i)).toBeInTheDocument();
+      expect(screen.getByText(/no podrán eliminarse hasta cancelar o sentar la reserva/i)).toBeInTheDocument();
     });
 
     test('eliminación exitosa (failed: []) llama a deleteTablesBatch y onCompleted', async () => {
@@ -209,10 +242,20 @@ describe('U8 - Selección múltiple, BulkActionBar y DeleteTablesDialog', () => 
       expect(onClose).toHaveBeenCalled();
     });
 
-    test('eliminación parcial (200 con deleted y failed TABLE_HAS_ACTIVE_SESSION) llama onCompleted y muestra el desglose con "Tiene una sesión activa"', async () => {
+    test('eliminación parcial (200 con deleted y failed TABLE_HAS_ACTIVE_SESSION / TABLE_HAS_ACTIVE_RESERVATION) llama onCompleted y muestra el desglose', async () => {
+      const reservedTable: TableItem = {
+        tableId: 'tbl-res',
+        label: 'Mesa Reservada',
+        status: 'RESERVED',
+        lifecycle: 'active',
+        createdAt: '2026-10-27T10:00:00Z',
+      };
       const partialResult: tablesApi.DeleteTablesBatchResult = {
         deleted: ['tbl-1'],
-        failed: [{ tableId: 'tbl-2', code: 'TABLE_HAS_ACTIVE_SESSION' }],
+        failed: [
+          { tableId: 'tbl-2', code: 'TABLE_HAS_ACTIVE_SESSION' },
+          { tableId: 'tbl-res', code: 'TABLE_HAS_ACTIVE_RESERVATION' },
+        ],
       };
       jest.spyOn(tablesApi, 'deleteTablesBatch').mockResolvedValueOnce(partialResult);
       const onCompleted = jest.fn();
@@ -221,8 +264,9 @@ describe('U8 - Selección múltiple, BulkActionBar y DeleteTablesDialog', () => 
       render(
         <DeleteTablesDialog
           open={true}
-          tablesToDelete={[sampleTables[0], sampleTables[1]]}
+          tablesToDelete={[sampleTables[0], sampleTables[1], reservedTable]}
           occupiedTableIds={new Set(['tbl-2'])}
+          reservedTableIds={new Set(['tbl-res'])}
           onClose={onClose}
           onCompleted={onCompleted}
         />
@@ -238,6 +282,8 @@ describe('U8 - Selección múltiple, BulkActionBar y DeleteTablesDialog', () => 
       expect(alertBox).toBeInTheDocument();
       expect(alertBox).toHaveTextContent('Mesa 2');
       expect(alertBox).toHaveTextContent(/Tiene una sesión activa/i);
+      expect(alertBox).toHaveTextContent('Mesa Reservada');
+      expect(alertBox).toHaveTextContent(/Tiene una reserva activa/i);
       expect(onClose).not.toHaveBeenCalled();
 
       fireEvent.click(screen.getByRole('button', { name: /Cerrar|Entendido/i }));
@@ -245,6 +291,13 @@ describe('U8 - Selección múltiple, BulkActionBar y DeleteTablesDialog', () => 
     });
 
     test('eliminación fallida total (409 TABLES_NOT_DELETABLE con error.details.failed) muestra el desglose en role="alert"', async () => {
+      const reservedTable: TableItem = {
+        tableId: 'tbl-3',
+        label: 'Mesa 3',
+        status: 'RESERVED',
+        lifecycle: 'active',
+        createdAt: '2026-10-27T10:00:00Z',
+      };
       const err: any = new Error('Ninguna mesa pudo eliminarse');
       err.status = 409;
       err.code = 'TABLES_NOT_DELETABLE';
@@ -253,6 +306,7 @@ describe('U8 - Selección múltiple, BulkActionBar y DeleteTablesDialog', () => 
         failed: [
           { tableId: 'tbl-1', code: 'TABLE_HAS_ACTIVE_SESSION' },
           { tableId: 'tbl-2', code: 'TABLE_NOT_FOUND' },
+          { tableId: 'tbl-3', code: 'TABLE_HAS_ACTIVE_RESERVATION' },
         ],
       };
       jest.spyOn(tablesApi, 'deleteTablesBatch').mockRejectedValueOnce(err);
@@ -262,7 +316,7 @@ describe('U8 - Selección múltiple, BulkActionBar y DeleteTablesDialog', () => 
       render(
         <DeleteTablesDialog
           open={true}
-          tablesToDelete={[sampleTables[0], sampleTables[1]]}
+          tablesToDelete={[sampleTables[0], sampleTables[1], reservedTable]}
           occupiedTableIds={new Set(['tbl-1'])}
           onClose={onClose}
           onCompleted={onCompleted}
@@ -277,6 +331,8 @@ describe('U8 - Selección múltiple, BulkActionBar y DeleteTablesDialog', () => 
       expect(alertBox).toHaveTextContent(/Tiene una sesión activa/i);
       expect(alertBox).toHaveTextContent('Mesa 2');
       expect(alertBox).toHaveTextContent(/Mesa no encontrada/i);
+      expect(alertBox).toHaveTextContent('Mesa 3');
+      expect(alertBox).toHaveTextContent(/Tiene una reserva activa/i);
       expect(onCompleted).not.toHaveBeenCalled();
 
       fireEvent.click(screen.getByRole('button', { name: /Cerrar|Entendido/i }));

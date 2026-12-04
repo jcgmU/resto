@@ -90,19 +90,26 @@ describe('Login status validation and RegisterTenant atomicity', () => {
           message: 'Sesión inválida o usuario inactivo',
         } as Partial<DomainError>)
       );
+
+      // Todos los tokens del usuario (incluido el recién rotado) quedan revocados
+      const userTokens = refreshTokenRepo.tokens.filter((t) => t.userId === 'u-disabled-refresh');
+      expect(userTokens.length).toBeGreaterThanOrEqual(2);
+      expect(userTokens.every((t) => t.revokedAt !== null)).toBe(true);
     });
   });
 
   describe('RegisterTenant atomicity and defaults', () => {
-    test('Register sin adminDisplayName no falla y asigna restaurantName', async () => {
+    test('Register sin adminDisplayName no falla y asigna restaurantName, defaults de settings y claim displayName', async () => {
       const tenantRepo = new InMemoryTenantRepository();
       const userRepo = new InMemoryUserRepository();
+      const tokenIssuer = new FakeTokenIssuer();
+      const issueSpy = jest.spyOn(tokenIssuer, 'issueAccessToken');
       const registerUseCase = new RegisterTenantUseCaseImpl(
         tenantRepo,
         userRepo,
         new InMemoryRefreshTokenRepository(),
         new FakePasswordHasher(),
-        new FakeTokenIssuer()
+        tokenIssuer
       );
 
       const result = await registerUseCase.execute({
@@ -113,7 +120,15 @@ describe('Login status validation and RegisterTenant atomicity', () => {
 
       expect(result).toBeDefined();
       expect(result.tenant.name).toBe('Bistró Central');
+      expect(result.tenant.operatingMode).toBe('hybrid');
+      expect(result.tenant.estimatedPrepMinutes).toBe(18);
+      expect(result.tenant.invoiceMode).toBe('simple');
       expect(result.user.displayName).toBe('Bistró Central');
+      expect(issueSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          displayName: 'Bistró Central',
+        })
+      );
     });
 
     test('Register con fallo posterior limpia el tenant (no queda tenant huérfano)', async () => {

@@ -27,7 +27,8 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
 
   private calculateTotal(items: CartItemDTO[]): number {
     const totalCents = items.reduce((sum, item) => {
-      const deltas = (item.modifiers || []).reduce(
+      const modifiers = Array.isArray(item.modifiers) ? item.modifiers : [];
+      const deltas = modifiers.reduce(
         (dSum, m) => dSum + Math.round((m.priceDelta || 0) * 100),
         0
       );
@@ -37,18 +38,20 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
     return totalCents / 100;
   }
 
-  private normalizeItem(item: CartItemDTO): CartItemDTO {
-    if (!Array.isArray(item.modifiers)) {
-      item.modifiers = [];
-    }
-    return item;
+  private normalizeItem(item: any): CartItemDTO {
+    return {
+      ...item,
+      modifiers: Array.isArray(item?.modifiers) ? item.modifiers : [],
+    };
   }
 
   async get(tenantId: string, sessionId: string, ttlSeconds: number): Promise<CartDTO> {
     const key = this.getKey(tenantId, sessionId);
     const multi = this.redis.multi();
     multi.hgetall(key);
-    multi.expire(key, ttlSeconds);
+    if (ttlSeconds && ttlSeconds > 0) {
+      multi.expire(key, ttlSeconds);
+    }
     const results = await multi.exec();
 
     const rawHash = (results?.[0]?.[1] as Record<string, string>) || {};
@@ -75,7 +78,9 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
 
     const multi = this.redis.multi();
     multi.hset(key, item.cartItemId, serialized);
-    multi.expire(key, ttlSeconds);
+    if (ttlSeconds && ttlSeconds > 0) {
+      multi.expire(key, ttlSeconds);
+    }
     await multi.exec();
 
     return this.get(tenantId, sessionId, ttlSeconds);
@@ -94,6 +99,7 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
     const itemJson = JSON.stringify(item);
 
     const luaScript = `
+      pcall(function() cjson.encode_empty_table_as_object(false) end)
       local cartKey = KEYS[1]
       local targetCanonicalKey = ARGV[1]
       local newItemJson = ARGV[2]
@@ -134,16 +140,23 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
         if newQty > maxQty then
           return cjson.encode({ status = 'MAX_QUANTITY_EXCEEDED', currentQuantity = matchedItem.quantity, requestedQuantity = inputQty, maxQuantity = maxQty })
         end
+        local newItem = cjson.decode(newItemJson)
         matchedItem.quantity = newQty
-        local deltas = 0
+        if newItem.notes and newItem.notes ~= "" then
+          matchedItem.notes = newItem.notes
+        end
+        local deltasCents = 0
         if matchedItem.modifiers then
           for _, m in ipairs(matchedItem.modifiers) do
-            deltas = deltas + (m.priceDelta or 0)
+            deltasCents = deltasCents + math.floor((tonumber(m.priceDelta) or 0) * 100 + 0.5)
           end
         end
-        matchedItem.lineTotal = (matchedItem.unitPrice + deltas) * newQty
+        local unitCents = math.floor((tonumber(matchedItem.unitPrice) or 0) * 100 + 0.5)
+        matchedItem.lineTotal = ((unitCents + deltasCents) * newQty) / 100
         redis.call('HSET', cartKey, matchField, cjson.encode(matchedItem))
-        redis.call('EXPIRE', cartKey, ttlSeconds)
+        if ttlSeconds and ttlSeconds > 0 then
+          redis.call('EXPIRE', cartKey, ttlSeconds)
+        end
         return cjson.encode({ status = 'OK', mergedQuantity = newQty })
       else
         if inputQty > maxQty then
@@ -151,7 +164,9 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
         end
         local newItem = cjson.decode(newItemJson)
         redis.call('HSET', cartKey, newItem.cartItemId, newItemJson)
-        redis.call('EXPIRE', cartKey, ttlSeconds)
+        if ttlSeconds and ttlSeconds > 0 then
+          redis.call('EXPIRE', cartKey, ttlSeconds)
+        end
         return cjson.encode({ status = 'OK', mergedQuantity = inputQty })
       end
     `;
@@ -491,20 +506,76 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
       return this.removeItem(tenantId, sessionId, cartItemId, ttlSeconds);
     }
 
-    const raw = await this.redis.hget(key, cartItemId);
-    if (raw) {
-      const item: CartItemDTO = this.normalizeItem(JSON.parse(raw));
-      item.quantity = quantity;
-      const deltas = (item.modifiers || []).reduce((sum, m) => sum + (m.priceDelta || 0), 0);
-      item.lineTotal = (item.unitPrice + deltas) * quantity;
-
-      const multi = this.redis.multi();
-      multi.hset(key, cartItemId, JSON.stringify(item));
-      multi.expire(key, ttlSeconds);
-      await multi.exec();
+    if (quantity > 99) {
+      throw new ValidationError('La cantidad total por ítem no puede exceder 99');
     }
 
-    return this.get(tenantId, sessionId, ttlSeconds);
+    const luaScript = `
+      pcall(function() cjson.encode_empty_table_as_object(false) end)
+      local key = KEYS[1]
+      local cartItemId = ARGV[1]
+      local newQty = tonumber(ARGV[2])
+      local ttlSeconds = tonumber(ARGV[3])
+
+      local raw = redis.call('HGET', key, cartItemId)
+      if raw then
+        local item = cjson.decode(raw)
+        item.quantity = newQty
+        local deltasCents = 0
+        if item.modifiers and #item.modifiers > 0 then
+          for _, m in ipairs(item.modifiers) do
+            deltasCents = deltasCents + math.floor((tonumber(m.priceDelta) or 0) * 100 + 0.5)
+          end
+        end
+        local unitCents = math.floor((tonumber(item.unitPrice) or 0) * 100 + 0.5)
+        item.lineTotal = ((unitCents + deltasCents) * newQty) / 100
+        redis.call('HSET', key, cartItemId, cjson.encode(item))
+      end
+
+      if ttlSeconds and ttlSeconds > 0 then
+        redis.call('EXPIRE', key, ttlSeconds)
+      end
+
+      local allVals = redis.call('HVALS', key)
+      local items = {}
+      local totalCents = 0
+      for _, v in ipairs(allVals) do
+        local it = cjson.decode(v)
+        table.insert(items, it)
+        local itemDeltasCents = 0
+        if it.modifiers and #it.modifiers > 0 then
+          for _, m in ipairs(it.modifiers) do
+            itemDeltasCents = itemDeltasCents + math.floor((tonumber(m.priceDelta) or 0) * 100 + 0.5)
+          end
+        end
+        local itUnitCents = math.floor((tonumber(it.unitPrice) or 0) * 100 + 0.5)
+        totalCents = totalCents + (itUnitCents + itemDeltasCents) * it.quantity
+      end
+
+      return cjson.encode({
+        items = items,
+        total = totalCents / 100
+      })
+    `;
+
+    const rawResult = (await this.redis.eval(
+      luaScript,
+      1,
+      key,
+      cartItemId,
+      quantity.toString(),
+      ttlSeconds.toString()
+    )) as string;
+
+    const parsed = JSON.parse(rawResult);
+    const items: CartItemDTO[] = (Array.isArray(parsed.items) ? parsed.items : []).map((it: any) => this.normalizeItem(it));
+
+    return {
+      tenantId,
+      sessionId,
+      items,
+      total: parsed.total,
+    };
   }
 
   async removeItem(
@@ -519,12 +590,58 @@ export class RedisCartRepository implements CartRepository, CartReservationPort 
     }
 
     const key = this.getKey(tenantId, sessionId);
-    const multi = this.redis.multi();
-    multi.hdel(key, cartItemId);
-    multi.expire(key, ttlSeconds);
-    await multi.exec();
 
-    return this.get(tenantId, sessionId, ttlSeconds);
+    const luaScript = `
+      pcall(function() cjson.encode_empty_table_as_object(false) end)
+      local key = KEYS[1]
+      local cartItemId = ARGV[1]
+      local ttlSeconds = tonumber(ARGV[2])
+
+      redis.call('HDEL', key, cartItemId)
+
+      if ttlSeconds and ttlSeconds > 0 then
+        redis.call('EXPIRE', key, ttlSeconds)
+      end
+
+      local allVals = redis.call('HVALS', key)
+      local items = {}
+      local totalCents = 0
+      for _, v in ipairs(allVals) do
+        local it = cjson.decode(v)
+        table.insert(items, it)
+        local itemDeltasCents = 0
+        if it.modifiers and #it.modifiers > 0 then
+          for _, m in ipairs(it.modifiers) do
+            itemDeltasCents = itemDeltasCents + math.floor((tonumber(m.priceDelta) or 0) * 100 + 0.5)
+          end
+        end
+        local itUnitCents = math.floor((tonumber(it.unitPrice) or 0) * 100 + 0.5)
+        totalCents = totalCents + (itUnitCents + itemDeltasCents) * it.quantity
+      end
+
+      return cjson.encode({
+        items = items,
+        total = totalCents / 100
+      })
+    `;
+
+    const rawResult = (await this.redis.eval(
+      luaScript,
+      1,
+      key,
+      cartItemId,
+      ttlSeconds.toString()
+    )) as string;
+
+    const parsed = JSON.parse(rawResult);
+    const items: CartItemDTO[] = (Array.isArray(parsed.items) ? parsed.items : []).map((it: any) => this.normalizeItem(it));
+
+    return {
+      tenantId,
+      sessionId,
+      items,
+      total: parsed.total,
+    };
   }
 
   async clear(tenantId: string, sessionId: string): Promise<void> {

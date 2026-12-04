@@ -28,15 +28,15 @@ describe('Ordering Real - Cart Reservation & Concurrency (U9)', () => {
   const tenantId = `tenant-u9-${Date.now()}`;
   const tableId = 'table-u9-1';
 
-  const sessionService: SessionServicePort & {
-    getSession?: (t: string, s: string) => Promise<any>;
-  } = {
+  const sessionService: SessionServicePort = {
     closeSession: async () => {},
     getSession: async (t, s) => ({
       sessionId: s,
       tenantId: t,
       tableId,
       status: 'active',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
     }),
   };
 
@@ -816,8 +816,13 @@ describe('Ordering Real - Cart Reservation & Concurrency (U9)', () => {
       txCoordinator,
     });
 
+    const secretHeaders = process.env.INTERNAL_SHARED_SECRET
+      ? { 'x-internal-token': process.env.INTERNAL_SHARED_SECRET }
+      : {};
+
     const addRes = await request(app)
       .post('/cart/items')
+      .set(secretHeaders)
       .set('x-tenant-id', tenantId)
       .set('x-session-id', sessionId)
       .set('x-user-role', 'guest')
@@ -845,6 +850,7 @@ describe('Ordering Real - Cart Reservation & Concurrency (U9)', () => {
 
       const patchRes = await request(app)
         .patch(`/cart/items/${reservedItemId}`)
+        .set(secretHeaders)
         .set('x-tenant-id', tenantId)
         .set('x-session-id', sessionId)
         .set('x-user-role', 'guest')
@@ -854,6 +860,7 @@ describe('Ordering Real - Cart Reservation & Concurrency (U9)', () => {
 
       const delRes = await request(app)
         .delete(`/cart/items/${reservedItemId}`)
+        .set(secretHeaders)
         .set('x-tenant-id', tenantId)
         .set('x-session-id', sessionId)
         .set('x-user-role', 'guest');

@@ -1,11 +1,20 @@
 import { PaymentRepository } from '@packages/shared-types';
-import { DomainError, SessionNotActiveError, SessionUnreachableError, ValidationError } from './errors';
+import {
+  DomainError,
+  SessionNotActiveError,
+  SessionNotOrderableError,
+  SessionUnreachableError,
+  TableMismatchError,
+  ValidationError,
+} from './errors';
 
 export interface SessionInfo {
   sessionId: string;
   tenantId: string;
   tableId?: string;
-  status: 'active' | 'closed';
+  status: 'active' | 'billRequested' | 'closed';
+  createdAt?: string;
+  expiresAt?: string;
 }
 
 export interface OrderingSessionPort {
@@ -27,18 +36,12 @@ export async function assertSessionActive(
     tx?: any;
     strictTransport?: boolean;
   }
-): Promise<void> {
-  // 1. Chequeo de pago previo para la sesión (si ya se cobró, la sesión ya no está activa)
-  if (options?.paymentRepo) {
-    const payment = await options.paymentRepo.findBySession(tenantId, sessionId);
-    if (payment) {
-      throw new SessionNotActiveError('La sesión ya ha sido pagada');
-    }
-  }
+): Promise<SessionInfo | null> {
+  let session: SessionInfo | null = null;
 
-  // 2. Chequeo de pertenencia y estado con el microservicio de sesión
+  // 1. Chequeo de pertenencia y estado con el microservicio de sesión
   if (options?.sessionService?.getSession) {
-    let session: SessionInfo | null = null;
+    let transportFailed = false;
     try {
       session = await options.sessionService.getSession(tenantId, sessionId);
     } catch (err: any) {
@@ -48,19 +51,40 @@ export async function assertSessionActive(
           `Fallo al conectar con el microservicio de sesión: ${err.message}`
         );
       }
-      return;
+      transportFailed = true;
     }
 
-    if (!session || session.status !== 'active') {
-      throw new SessionNotActiveError('La sesión no está activa o no existe');
-    }
+    if (!transportFailed) {
+      if (!session || session.status !== 'active') {
+        throw new SessionNotOrderableError('La sesión no admite pedidos en su estado actual');
+      }
 
-    if (session.tenantId !== tenantId) {
-      throw new ValidationError('El tenant de la sesión no coincide');
-    }
+      if (session.tenantId !== tenantId) {
+        throw new ValidationError('El tenant de la sesión no coincide');
+      }
 
-    if (options?.tableId && session.tableId && session.tableId !== options.tableId) {
-      throw new ValidationError('La mesa indicada no coincide con la mesa de la sesión');
+      if (
+        options?.tableId &&
+        session.tableId &&
+        session.tableId !== '*' &&
+        session.tableId !== options.tableId
+      ) {
+        throw new TableMismatchError('La mesa indicada no coincide con la mesa de la sesión');
+      }
     }
   }
+
+  // 2. Chequeo de pago previo para la sesión (si ya se cobró mientras la sesión seguía active)
+  if (options?.paymentRepo) {
+    const payment = await (options.paymentRepo as any).findBySession(
+      tenantId,
+      sessionId,
+      options.tx
+    );
+    if (payment) {
+      throw new SessionNotActiveError('La sesión ya ha sido pagada');
+    }
+  }
+
+  return session;
 }

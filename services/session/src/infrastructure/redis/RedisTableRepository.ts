@@ -1,6 +1,13 @@
 import Redis from 'ioredis';
-import { TableRepository, TableDTO, DomainError } from '@packages/shared-types';
+import { TableRepository, TableDTO, TableLifecycle, TableStatus, DomainError } from '@packages/shared-types';
 import { RedisKeys } from './keys';
+import { parseTableStatusInput } from '../../domain/tableBatch';
+
+function toPersistedLifecycle(status: TableStatus | undefined): TableLifecycle {
+  if (status === 'deleted') return 'deleted';
+  const parsed = parseTableStatusInput(status);
+  return parsed ?? 'active';
+}
 
 const LUA_CREATE_MANY = `
 local setKey = KEYS[1]
@@ -109,8 +116,8 @@ end
 
 local updateMap = {}
 for _, u in ipairs(updates) do
-  if u.status == 'deleted' then
-    return cjson.encode({ err = 'VALIDATION_ERROR', message = 'Cannot set status to deleted in updateMany' })
+  if u.status ~= nil and u.status ~= 'active' and u.status ~= 'inactive' and u.status ~= 'AVAILABLE' and u.status ~= 'DISABLED' then
+    return cjson.encode({ err = 'VALIDATION_ERROR', message = 'Invalid status in updateMany' })
   end
   local tableKey = 'table:' .. tenantId .. ':' .. u.tableId
   local raw = redis.call('GET', tableKey)
@@ -176,7 +183,21 @@ for _, u in ipairs(updates) do
     tableObj.labelKey = u.labelKey or normalize_legacy(u.label)
   end
   if u.status ~= nil then
-    tableObj.status = u.status
+    if u.status == 'AVAILABLE' or u.status == 'active' then
+      tableObj.status = 'active'
+    elseif u.status == 'DISABLED' or u.status == 'inactive' then
+      tableObj.status = 'inactive'
+    end
+  end
+  if u.zoneId ~= nil then
+    if u.zoneId == '' then
+      tableObj.zoneId = nil
+    else
+      tableObj.zoneId = u.zoneId
+    end
+  end
+  if u.capacity ~= nil then
+    tableObj.capacity = u.capacity
   end
   tableObj.updatedAt = nowIso
   redis.call('SET', tableKey, cjson.encode(tableObj))
@@ -186,7 +207,7 @@ end
 return cjson.encode({ ok = true, tables = updatedList })
 `;
 
-const LUA_SOFT_DELETE_MANY = `
+export const LUA_SOFT_DELETE_MANY = `
 local setKey = KEYS[1]
 local tenantId = ARGV[1]
 local items = cjson.decode(ARGV[2])
@@ -215,7 +236,7 @@ for _, item in ipairs(items) do
         local sessionRaw = redis.call('GET', sessionKey)
         if sessionRaw then
           local sessionObj = cjson.decode(sessionRaw)
-          if sessionObj.status == 'active' and sessionObj.tenantId == tenantId then
+          if (sessionObj.status == 'active' or sessionObj.status == 'billRequested') and sessionObj.tenantId == tenantId then
             hasActiveSession = true
           end
         end
@@ -224,16 +245,32 @@ for _, item in ipairs(items) do
       if hasActiveSession then
         table.insert(failed, { tableId = tableId, code = 'TABLE_HAS_ACTIVE_SESSION' })
       else
-        if activeSessionId then
-          redis.call('DEL', pointerKey)
+        local resSetKey = 'table:' .. tableId .. ':reservations'
+        local resIds = redis.call('SMEMBERS', resSetKey)
+        local hasActiveReservation = false
+        for _, resId in ipairs(resIds) do
+          local resKey = 'reservation:' .. resId
+          local resFields = redis.call('HMGET', resKey, 'tenantId', 'status')
+          if resFields[1] == tenantId and resFields[2] == 'active' then
+            hasActiveReservation = true
+            break
+          end
         end
-        tableObj.status = 'deleted'
-        tableObj.deletedAt = item.deletedAt
-        tableObj.qrKey = item.newQrKey
-        tableObj.updatedAt = item.deletedAt
-        redis.call('SET', tableKey, cjson.encode(tableObj))
-        redis.call('SREM', setKey, tableId)
-        table.insert(deleted, tableId)
+
+        if hasActiveReservation then
+          table.insert(failed, { tableId = tableId, code = 'TABLE_HAS_ACTIVE_RESERVATION' })
+        else
+          if activeSessionId then
+            redis.call('DEL', pointerKey)
+          end
+          tableObj.status = 'deleted'
+          tableObj.deletedAt = item.deletedAt
+          tableObj.qrKey = item.newQrKey
+          tableObj.updatedAt = item.deletedAt
+          redis.call('SET', tableKey, cjson.encode(tableObj))
+          redis.call('SREM', setKey, tableId)
+          table.insert(deleted, tableId)
+        end
       end
     end
   end
@@ -245,22 +282,26 @@ return cjson.encode({ deleted = deleted, failed = failed })
 export class RedisTableRepository implements TableRepository {
   constructor(private readonly redis: Redis) {}
 
-  async save(tenantId: string, table: TableDTO & { qrKey: string }): Promise<TableDTO> {
+  async save(tenantId: string, table: TableDTO & { qrKey: string; labelKey?: string }): Promise<TableDTO> {
     const key = RedisKeys.table(tenantId, table.tableId);
     const setKey = RedisKeys.tenantTables(tenantId);
 
-    const labelKey = table.label
-      ? table.label.trim().normalize('NFC').toLocaleLowerCase('es')
-      : undefined;
+    const labelKey =
+      table.labelKey ||
+      (table.label ? table.label.trim().normalize('NFC').toLocaleLowerCase('es') : undefined);
+    const persistedStatus = toPersistedLifecycle(table.status);
+
     const record = {
       ...table,
       tenantId,
+      capacity: table.capacity ?? 4,
+      status: persistedStatus,
       ...(labelKey ? { labelKey } : {}),
     };
     const payload = JSON.stringify(record);
 
     const multi = this.redis.multi().set(key, payload);
-    if (table.status === 'deleted') {
+    if (persistedStatus === 'deleted') {
       multi.srem(setKey, table.tableId);
     } else {
       multi.sadd(setKey, table.tableId);
@@ -277,7 +318,11 @@ export class RedisTableRepository implements TableRepository {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed.tenantId !== tenantId) return null;
-    return parsed;
+    return {
+      ...parsed,
+      capacity: parsed.capacity ?? 4,
+      status: parsed.status ?? 'active',
+    };
   }
 
   async listByTenant(tenantId: string): Promise<TableDTO[]> {
@@ -294,7 +339,11 @@ export class RedisTableRepository implements TableRepository {
         const parsed = JSON.parse(raw);
         if (parsed.status === 'deleted') continue;
         const { qrKey: _, labelKey: __, ...dto } = parsed;
-        tables.push(dto);
+        tables.push({
+          ...dto,
+          capacity: dto.capacity ?? 4,
+          status: dto.status ?? 'active',
+        });
       }
     }
     return tables;
@@ -309,6 +358,8 @@ export class RedisTableRepository implements TableRepository {
     const preparedTables = tables.map((t) => ({
       ...t,
       tenantId,
+      capacity: t.capacity ?? 4,
+      status: toPersistedLifecycle(t.status),
       labelKey: t.labelKey || t.label.trim().normalize('NFC').toLocaleLowerCase('es'),
     }));
 
@@ -354,7 +405,10 @@ export class RedisTableRepository implements TableRepository {
       tableId: string;
       label?: string;
       labelKey?: string;
-      status?: 'active' | 'inactive';
+      status?: TableStatus;
+      lifecycle?: 'active' | 'inactive';
+      zoneId?: string;
+      capacity?: number;
     }>
   ): Promise<TableDTO[]> {
     if (!updates.length) return [];
@@ -364,8 +418,19 @@ export class RedisTableRepository implements TableRepository {
       if (!labelKey && u.label !== undefined) {
         labelKey = u.label.trim().normalize('NFC').toLocaleLowerCase('es');
       }
+      let normalizedStatus: 'active' | 'inactive' | undefined;
+      if (u.status !== undefined) {
+        const parsed = parseTableStatusInput(u.status);
+        if (!parsed) {
+          throw new DomainError('VALIDATION_ERROR', 'Estado de mesa inválido');
+        }
+        normalizedStatus = parsed;
+      } else if (u.lifecycle !== undefined) {
+        normalizedStatus = u.lifecycle;
+      }
       return {
         ...u,
+        ...(normalizedStatus !== undefined ? { status: normalizedStatus } : {}),
         ...(labelKey !== undefined ? { labelKey } : {}),
       };
     });
@@ -413,7 +478,10 @@ export class RedisTableRepository implements TableRepository {
     items: Array<{ tableId: string; deletedAt: string; newQrKey: string }>
   ): Promise<{
     deleted: string[];
-    failed: Array<{ tableId: string; code: 'TABLE_HAS_ACTIVE_SESSION' | 'TABLE_NOT_FOUND' }>;
+    failed: Array<{
+      tableId: string;
+      code: 'TABLE_HAS_ACTIVE_SESSION' | 'TABLE_HAS_ACTIVE_RESERVATION' | 'TABLE_NOT_FOUND';
+    }>;
   }> {
     if (!items.length) return { deleted: [], failed: [] };
 

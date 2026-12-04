@@ -1,5 +1,6 @@
 const ACCESS_TOKEN_KEY = 'resto_access_token';
 const REFRESH_TOKEN_KEY = 'resto_refresh_token';
+const USER_KEY = 'resto_user';
 
 function getStoredToken(): string | null {
   if (typeof window !== 'undefined' && window.localStorage) {
@@ -13,6 +14,31 @@ function getStoredRefreshToken(): string | null {
     return window.localStorage.getItem(REFRESH_TOKEN_KEY);
   }
   return null;
+}
+
+function isJwtExpired(token: string): boolean {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const base64Url = parts[1];
+    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    let decoded: string;
+    if (typeof atob === 'function') {
+      decoded = atob(padded);
+    } else if (typeof Buffer !== 'undefined') {
+      decoded = Buffer.from(padded, 'base64').toString('utf-8');
+    } else {
+      return false;
+    }
+    const payload = JSON.parse(decoded);
+    if (typeof payload.exp === 'number') {
+      return payload.exp * 1000 <= Date.now();
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export class ApiClient {
@@ -139,10 +165,41 @@ export class ApiClient {
     return null;
   }
 
+  static async getValidAccessToken(forceRefresh = false): Promise<string | null> {
+    const currentGen = this._authGeneration;
+
+    if (this._refreshPromise && this._refreshGeneration === currentGen) {
+      const refreshed = await this._refreshPromise;
+      if (this._authGeneration !== currentGen) {
+        return null;
+      }
+      return refreshed?.accessToken ?? null;
+    }
+
+    if (!forceRefresh && this.token && !isJwtExpired(this.token)) {
+      return this.token;
+    }
+
+    const currentRefreshToken = this.refreshToken;
+    if (!currentRefreshToken) {
+      return null;
+    }
+
+    const baseUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
+    this._refreshGeneration = currentGen;
+    this._refreshPromise = this._performRefresh(baseUrl, currentGen, currentRefreshToken);
+
+    const refreshed = await this._refreshPromise;
+    if (this._authGeneration !== currentGen) {
+      return null;
+    }
+    return refreshed?.accessToken ?? null;
+  }
+
   static async request(url: string, options: any = {}): Promise<any> {
     const baseUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
     const fullUrl = url.startsWith('http') ? url : `${baseUrl}${url}`;
-    
+
     const requestGeneration = ApiClient._authGeneration;
     const token = ApiClient.token;
     const headers = {
@@ -153,7 +210,7 @@ export class ApiClient {
 
     try {
       const res = await fetch(fullUrl, { ...options, headers });
-      
+
       if (
         res.status === 401 &&
         !options._retried &&
@@ -198,21 +255,42 @@ export class ApiClient {
 
       const isJson = res.headers.get('content-type')?.includes('application/json');
       const data = isJson ? await res.json() : await res.text();
-      
+
       if (!res.ok) {
+        const nestedError = data && typeof data === 'object' && 'error' in data ? data.error : null;
         const errObj =
-          data && typeof data === 'object' && data.error && typeof data.error === 'object'
-            ? data.error
-            : data;
-        const error: any = new Error(errObj?.message || data?.message || 'Error en la petición');
+          nestedError && typeof nestedError === 'object'
+            ? nestedError
+            : typeof data === 'object' && data !== null
+              ? data
+              : null;
+
+        const message =
+          errObj?.message ||
+          (typeof nestedError === 'string' ? nestedError : null) ||
+          (typeof data === 'object' && data !== null ? data.message : null) ||
+          (typeof data === 'string' && data ? data : null) ||
+          'Error en la petición';
+
+        const code =
+          errObj?.code ||
+          (typeof data === 'object' && data !== null ? data.code : null) ||
+          (typeof nestedError === 'string' ? nestedError : null) ||
+          'UNKNOWN';
+
+        const error: any = new Error(message);
         error.status = res.status;
-        error.code = errObj?.code || data?.code || 'UNKNOWN';
-        if ((errObj?.details ?? data?.details) !== undefined) {
-          error.details = errObj?.details ?? data?.details;
+        error.code = code;
+        error.data = data;
+        const details =
+          errObj?.details ??
+          (typeof data === 'object' && data !== null ? data.details : undefined);
+        if (details !== undefined) {
+          error.details = details;
         }
         throw error;
       }
-      
+
       return { status: res.status, data };
     } catch (err: any) {
       if (err.status) throw err;
@@ -230,6 +308,9 @@ export class ApiClient {
     if (response.status === 200 && response.data?.tokens?.accessToken) {
       this.token = response.data.tokens.accessToken;
       this.refreshToken = response.data.tokens.refreshToken ?? null;
+      if (response.data?.user && typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(USER_KEY, JSON.stringify(response.data.user));
+      }
     }
     return response;
   }
@@ -246,64 +327,24 @@ export class ApiClient {
       if (response.data?.tokens?.refreshToken) {
         this.refreshToken = response.data.tokens.refreshToken;
       }
+      if (response.data?.user && typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(USER_KEY, JSON.stringify(response.data.user));
+      }
     }
     return response;
   }
 
-  static async listTeam(): Promise<any> {
-    return this.request('/v1/identity/users', {
-      method: 'GET',
-    });
-  }
-
-  static async createTeamMember(data: {
-    email: string;
-    displayName: string;
-    role: 'MANAGER' | 'STAFF';
-    password: string;
-  }): Promise<any> {
-    return this.request('/v1/identity/users', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
-
-  static async updateTeamMember(
-    id: string,
-    data: { displayName?: string; role?: 'MANAGER' | 'STAFF' }
-  ): Promise<any> {
-    return this.request(`/v1/identity/users/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(data),
-    });
-  }
-
-  static async setTeamMemberActive(id: string, active: boolean): Promise<any> {
-    const action = active ? 'enable' : 'disable';
-    return this.request(`/v1/identity/users/${id}/${action}`, {
-      method: 'POST',
-    });
-  }
-
-  static async resetTeamMemberPassword(id: string, password?: string): Promise<any> {
-    return this.request(`/v1/identity/users/${id}/reset-password`, {
-      method: 'POST',
-      body: JSON.stringify(password ? { password } : {}),
-    });
-  }
-
-  static async changePassword(data: {
-    currentPassword: string;
-    newPassword: string;
-  }): Promise<any> {
-    return this.request('/v1/auth/change-password', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
+  // TODO(U8): team methods live in src/lib/api/team.ts
 
   static clearAuth(): void {
     this.token = null;
     this.refreshToken = null;
+    this._refreshPromise = null;
+    this._refreshGeneration = null;
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(USER_KEY);
+    }
   }
 }
+
+export const getValidAccessToken = (forceRefresh = false) => ApiClient.getValidAccessToken(forceRefresh);

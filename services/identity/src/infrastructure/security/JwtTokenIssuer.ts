@@ -1,10 +1,9 @@
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { TokenIssuer, AccessTokenClaims } from '@packages/shared-types';
+import { hashRefreshToken } from './tokenHash';
 
-export function hashRefreshToken(raw: string): string {
-  return crypto.createHash('sha256').update(raw).digest('hex');
-}
+export { hashRefreshToken } from './tokenHash';
 
 export class JwtTokenIssuer implements TokenIssuer {
   constructor(private readonly secret = process.env.JWT_SECRET || 'super-secret-jwt-key-oleada-0') {}

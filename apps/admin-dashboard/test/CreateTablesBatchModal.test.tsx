@@ -1,6 +1,7 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import type { ZoneDTO } from '@packages/shared-types';
 import { CreateTablesBatchModal } from '../src/components/mesas/CreateTablesBatchModal';
 import * as tablesApi from '../src/lib/tablesApi';
 import type { TableItem } from '../src/components/mesas/types';
@@ -14,7 +15,12 @@ const mockedCreateTablesBatch = tablesApi.createTablesBatch as jest.MockedFuncti
   typeof tablesApi.createTablesBatch
 >;
 
-describe('CreateTablesBatchModal (U6)', () => {
+const sampleZones: ZoneDTO[] = [
+  { id: 'zone-salon', tenantId: 't-1', name: 'Salón Principal', sortOrder: 1 },
+  { id: 'zone-terraza', tenantId: 't-1', name: 'Terraza', sortOrder: 2 },
+];
+
+describe('CreateTablesBatchModal (U6 + U9 Q4 zoneId/capacity)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -24,12 +30,24 @@ describe('CreateTablesBatchModal (U6)', () => {
     const onSuccess = jest.fn();
 
     const { rerender } = render(
-      <CreateTablesBatchModal open={false} onClose={onClose} onSuccess={onSuccess} />
+      <CreateTablesBatchModal
+        open={false}
+        zones={sampleZones}
+        onClose={onClose}
+        onSuccess={onSuccess}
+      />
     );
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    rerender(<CreateTablesBatchModal open={true} onClose={onClose} onSuccess={onSuccess} />);
+    rerender(
+      <CreateTablesBatchModal
+        open={true}
+        zones={sampleZones}
+        onClose={onClose}
+        onSuccess={onSuccess}
+      />
+    );
 
     const dialog = screen.getByRole('dialog');
     expect(dialog).toBeInTheDocument();
@@ -41,7 +59,12 @@ describe('CreateTablesBatchModal (U6)', () => {
 
   test('2. Modo prefijo: vista previa en vivo por defecto (Mesa 1..Mesa 5) y actualizada para { prefix: "Terraza", count: 3, start: 10 }', () => {
     render(
-      <CreateTablesBatchModal open={true} onClose={jest.fn()} onSuccess={jest.fn()} />
+      <CreateTablesBatchModal
+        open={true}
+        zones={sampleZones}
+        onClose={jest.fn()}
+        onSuccess={jest.fn()}
+      />
     );
 
     const preview = screen.getByTestId('batch-preview');
@@ -64,14 +87,21 @@ describe('CreateTablesBatchModal (U6)', () => {
     expect(within(preview).queryByText('Mesa 1')).not.toBeInTheDocument();
   });
 
-  test('3. Validación cliente en modo prefijo: deshabilita submit cuando cantidad es 0 o 51, o colisiona con existingTables', () => {
+  test('3. Validación cliente en modo prefijo: deshabilita submit cuando cantidad es 0 o 51, falta zona/capacidad, o colisiona con existingTables', () => {
     const existingTables: TableItem[] = [
-      { tableId: 'tbl-1', label: 'Mesa 2', status: 'active', createdAt: '2026-10-27T00:00:00Z' },
+      {
+        tableId: 'tbl-1',
+        label: 'Mesa 2',
+        status: 'AVAILABLE',
+        lifecycle: 'active',
+        createdAt: '2026-10-27T00:00:00Z',
+      },
     ];
 
     render(
       <CreateTablesBatchModal
         open={true}
+        zones={sampleZones}
         onClose={jest.fn()}
         onSuccess={jest.fn()}
         existingTables={existingTables}
@@ -88,19 +118,37 @@ describe('CreateTablesBatchModal (U6)', () => {
     fireEvent.change(startInput, { target: { value: '10' } });
     expect(submitBtn).not.toBeDisabled();
 
-    // Cantidad = 0 -> deshabilitado
+    // Zona vacía -> deshabilitado y alerta de zona requerida
+    const zoneSelect = screen.getByLabelText(/Zona/i);
+    fireEvent.change(zoneSelect, { target: { value: '' } });
+    expect(submitBtn).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/zona/i);
+
+    // Restaurar zona y probar capacidad inválida
+    fireEvent.change(zoneSelect, { target: { value: 'zone-salon' } });
+    const capacityInput = screen.getByLabelText(/Capacidad/i);
+    fireEvent.change(capacityInput, { target: { value: '0' } });
+    expect(submitBtn).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/capacidad/i);
+
+    // Restaurar capacidad y probar cantidad = 0 / 51
+    fireEvent.change(capacityInput, { target: { value: '4' } });
     const countInput = screen.getByLabelText(/Cantidad/i);
     fireEvent.change(countInput, { target: { value: '0' } });
     expect(submitBtn).toBeDisabled();
 
-    // Cantidad = 51 -> deshabilitado
     fireEvent.change(countInput, { target: { value: '51' } });
     expect(submitBtn).toBeDisabled();
   });
 
   test('4. Modo lista personalizada: procesa líneas, detecta duplicados en vivo y valida límites (0 y 51)', () => {
     render(
-      <CreateTablesBatchModal open={true} onClose={jest.fn()} onSuccess={jest.fn()} />
+      <CreateTablesBatchModal
+        open={true}
+        zones={sampleZones}
+        onClose={jest.fn()}
+        onSuccess={jest.fn()}
+      />
     );
 
     const customTab = screen.getByRole('tab', { name: /Lista personalizada/i });
@@ -138,10 +186,26 @@ describe('CreateTablesBatchModal (U6)', () => {
     expect(within(preview).getByText('VIP 3')).toBeInTheDocument();
   });
 
-  test('5. Envío exitoso en modo prefijo y modo personalizado llama a createTablesBatch con payload correcto y dispara onSuccess', async () => {
+  test('5. Envío exitoso en modo prefijo y modo personalizado llama a createTablesBatch con zoneId y capacity y dispara onSuccess', async () => {
     const createdPrefix: TableItem[] = [
-      { tableId: 't-10', label: 'Terraza 10', status: 'active', createdAt: '2026-10-27T10:00:00Z' },
-      { tableId: 't-11', label: 'Terraza 11', status: 'active', createdAt: '2026-10-27T10:00:00Z' },
+      {
+        tableId: 't-10',
+        label: 'Terraza 10',
+        status: 'AVAILABLE',
+        lifecycle: 'active',
+        zoneId: 'zone-terraza',
+        capacity: 6,
+        createdAt: '2026-10-27T10:00:00Z',
+      },
+      {
+        tableId: 't-11',
+        label: 'Terraza 11',
+        status: 'AVAILABLE',
+        lifecycle: 'active',
+        zoneId: 'zone-terraza',
+        capacity: 6,
+        createdAt: '2026-10-27T10:00:00Z',
+      },
     ];
     mockedCreateTablesBatch.mockResolvedValueOnce({ tables: createdPrefix });
 
@@ -149,9 +213,16 @@ describe('CreateTablesBatchModal (U6)', () => {
     const onSuccess = jest.fn();
 
     const { rerender } = render(
-      <CreateTablesBatchModal open={true} onClose={onClose} onSuccess={onSuccess} />
+      <CreateTablesBatchModal
+        open={true}
+        zones={sampleZones}
+        onClose={onClose}
+        onSuccess={onSuccess}
+      />
     );
 
+    fireEvent.change(screen.getByLabelText(/Zona/i), { target: { value: 'zone-terraza' } });
+    fireEvent.change(screen.getByLabelText(/Capacidad/i), { target: { value: '6' } });
     fireEvent.change(screen.getByLabelText(/Prefijo/i), { target: { value: '  Terraza ' } });
     fireEvent.change(screen.getByLabelText(/Cantidad/i), { target: { value: '2' } });
     fireEvent.change(screen.getByLabelText(/Número inicial/i), { target: { value: '10' } });
@@ -164,6 +235,8 @@ describe('CreateTablesBatchModal (U6)', () => {
         prefix: 'Terraza',
         count: 2,
         start: 10,
+        zoneId: 'zone-terraza',
+        capacity: 6,
       });
     });
     expect(onSuccess).toHaveBeenCalledWith(createdPrefix);
@@ -171,12 +244,43 @@ describe('CreateTablesBatchModal (U6)', () => {
 
     // Ahora probar envío en modo lista personalizada
     const createdCustom: TableItem[] = [
-      { tableId: 't-20', label: 'Salón A', status: 'active', createdAt: '2026-10-27T10:00:00Z' },
-      { tableId: 't-21', label: 'Salón B', status: 'active', createdAt: '2026-10-27T10:00:00Z' },
+      {
+        tableId: 't-20',
+        label: 'Salón A',
+        status: 'AVAILABLE',
+        lifecycle: 'active',
+        zoneId: 'zone-salon',
+        capacity: 4,
+        createdAt: '2026-10-27T10:00:00Z',
+      },
+      {
+        tableId: 't-21',
+        label: 'Salón B',
+        status: 'AVAILABLE',
+        lifecycle: 'active',
+        zoneId: 'zone-salon',
+        capacity: 4,
+        createdAt: '2026-10-27T10:00:00Z',
+      },
     ];
     mockedCreateTablesBatch.mockResolvedValueOnce({ tables: createdCustom });
 
-    rerender(<CreateTablesBatchModal open={true} onClose={onClose} onSuccess={onSuccess} />);
+    rerender(
+      <CreateTablesBatchModal
+        open={false}
+        zones={sampleZones}
+        onClose={onClose}
+        onSuccess={onSuccess}
+      />
+    );
+    rerender(
+      <CreateTablesBatchModal
+        open={true}
+        zones={sampleZones}
+        onClose={onClose}
+        onSuccess={onSuccess}
+      />
+    );
 
     fireEvent.click(screen.getByRole('tab', { name: /Lista personalizada/i }));
     fireEvent.change(screen.getByLabelText(/Lista de nombres/i), {
@@ -187,6 +291,8 @@ describe('CreateTablesBatchModal (U6)', () => {
     await waitFor(() => {
       expect(mockedCreateTablesBatch).toHaveBeenLastCalledWith({
         labels: ['Salón A', 'Salón B'],
+        zoneId: 'zone-salon',
+        capacity: 4,
       });
     });
     expect(onSuccess).toHaveBeenLastCalledWith(createdCustom);
@@ -204,7 +310,12 @@ describe('CreateTablesBatchModal (U6)', () => {
     const onSuccess = jest.fn();
 
     render(
-      <CreateTablesBatchModal open={true} onClose={onClose} onSuccess={onSuccess} />
+      <CreateTablesBatchModal
+        open={true}
+        zones={sampleZones}
+        onClose={onClose}
+        onSuccess={onSuccess}
+      />
     );
 
     const submitBtn = screen.getByRole('button', { name: /Crear mesas|Guardar/i });
@@ -232,12 +343,32 @@ describe('CreateTablesBatchModal (U6)', () => {
     mockedCreateTablesBatch.mockRejectedValueOnce(limitError);
 
     render(
-      <CreateTablesBatchModal open={true} onClose={jest.fn()} onSuccess={jest.fn()} />
+      <CreateTablesBatchModal
+        open={true}
+        zones={sampleZones}
+        onClose={jest.fn()}
+        onSuccess={jest.fn()}
+      />
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Crear mesas|Guardar/i }));
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/500/);
+  });
+
+  test('8. Sin zonas disponibles bloquea la creación y exige crear/seleccionar zona', () => {
+    render(
+      <CreateTablesBatchModal
+        open={true}
+        zones={[]}
+        onClose={jest.fn()}
+        onSuccess={jest.fn()}
+      />
+    );
+
+    const submitBtn = screen.getByRole('button', { name: /Crear mesas/i });
+    expect(submitBtn).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/zona/i);
   });
 });

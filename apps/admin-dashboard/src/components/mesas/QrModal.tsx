@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { FOCUSABLE_SELECTOR, TableItem, TableQrData } from './types';
+import { FOCUSABLE_SELECTOR, type TableItem, type TableQrData } from './types';
 
 export interface QrModalProps {
   activeTableQr: TableItem | null;
@@ -9,6 +9,12 @@ export interface QrModalProps {
   onRotateQr: (table: TableItem) => void;
   onClose: () => void;
   canMutate?: boolean;
+}
+
+function formatTableHeading(label: string): string {
+  const trimmed = (label || '').trim();
+  if (!trimmed) return 'Mesa';
+  return /^\d+$/.test(trimmed) ? `Mesa ${trimmed}` : trimmed;
 }
 
 export function QrModal({
@@ -65,6 +71,8 @@ export function QrModal({
 
   if (!activeTableQr) return null;
 
+  const displayLabel = formatTableHeading(activeTableQr.label);
+
   return (
     <div
       role="dialog"
@@ -106,17 +114,19 @@ export function QrModal({
       style={{
         position: 'fixed',
         inset: 0,
-        backgroundColor: 'color-mix(in srgb, var(--bento-tinta) 45%, transparent)',
+        backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
+        backdropFilter: 'blur(4px)',
+        WebkitBackdropFilter: 'blur(4px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 50,
+        zIndex: 1000,
         padding: '16px',
       }}
     >
       <div
         style={{
-          backgroundColor: 'var(--bento-papel)',
+          backgroundColor: 'var(--bento-card-bg-solid)',
           color: 'var(--bento-text)',
           padding: '24px',
           borderRadius: 'var(--bento-card-radius)',
@@ -140,12 +150,12 @@ export function QrModal({
             style={{
               margin: 0,
               fontSize: '1.25rem',
-              fontWeight: 700,
+              fontWeight: 600,
               fontFamily: 'var(--bento-font-heading)',
-              color: 'var(--bento-text)',
+              color: 'var(--bento-text-strong)',
             }}
           >
-            Código QR — {activeTableQr.label}
+            {`QR ${displayLabel}`}
           </h2>
           <button
             type="button"
@@ -169,9 +179,9 @@ export function QrModal({
             role="alert"
             style={{
               padding: '10px 14px',
-              backgroundColor: 'var(--bento-papel)',
-              color: 'var(--bento-destructive)',
-              border: '1px solid var(--bento-destructive)',
+              backgroundColor: 'var(--bento-note-item-bg)',
+              color: 'var(--bento-status-occupied-text)',
+              border: '1px solid var(--bento-status-occupied)',
               borderRadius: 'var(--bento-inner-radius)',
               marginBottom: '16px',
               fontSize: '0.875rem',
@@ -191,7 +201,7 @@ export function QrModal({
             <div
               style={{
                 padding: '16px',
-                backgroundColor: 'var(--bento-papel)',
+                backgroundColor: 'var(--bento-card-bg-solid)',
                 borderRadius: 'var(--bento-inner-radius)',
                 border: '1px solid var(--bento-border)',
                 marginBottom: '16px',
@@ -201,7 +211,7 @@ export function QrModal({
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={qrData.pngDataUrl}
-                alt={`QR ${activeTableQr.label}`}
+                alt={`QR ${displayLabel}`}
                 style={{ width: '220px', height: '220px', display: 'block', borderRadius: '8px' }}
               />
             </div>
@@ -209,7 +219,7 @@ export function QrModal({
             <div
               style={{
                 width: '100%',
-                backgroundColor: 'var(--bento-hueso)',
+                backgroundColor: 'var(--bento-subtle)',
                 padding: '10px 14px',
                 borderRadius: 'var(--bento-inner-radius)',
                 border: '1px solid var(--bento-border)',
@@ -226,7 +236,7 @@ export function QrModal({
                   fontWeight: 700,
                   display: 'block',
                   marginBottom: '2px',
-                  color: 'var(--bento-text)',
+                  color: 'var(--bento-text-strong)',
                 }}
               >
                 Enlace de Mesa:
@@ -244,12 +254,12 @@ export function QrModal({
                     flex: 1,
                     minHeight: '44px',
                     padding: '10px 16px',
-                    backgroundColor: 'var(--bento-tinta)',
-                    color: 'var(--bento-papel)',
-                    border: '1px solid var(--bento-tinta)',
+                    backgroundColor: 'var(--bento-primary)',
+                    color: 'var(--bento-card-bg-solid)',
+                    border: '1px solid var(--bento-primary)',
                     borderRadius: 'var(--bento-pill-radius)',
                     cursor: qrLoading ? 'not-allowed' : 'pointer',
-                    fontWeight: 700,
+                    fontWeight: 600,
                     fontFamily: 'var(--bento-font-body)',
                   }}
                 >
@@ -263,7 +273,7 @@ export function QrModal({
                   flex: 1,
                   minHeight: '44px',
                   padding: '10px 16px',
-                  backgroundColor: 'transparent',
+                  backgroundColor: 'var(--bento-card-bg-solid)',
                   color: 'var(--bento-text)',
                   border: '1px solid var(--bento-border)',
                   borderRadius: 'var(--bento-pill-radius)',

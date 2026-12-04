@@ -3,14 +3,24 @@ import {
   CartDTO,
   CartItemDTO,
   CartRepository,
+  CatalogValidationPort,
   GetCartUseCase,
   OrderRepository,
   PaymentRepository,
   RemoveCartItemUseCase,
+  SessionServicePort,
   UpdateCartItemQuantityUseCase,
+  IdentitySettingsPort,
+  ValidatedProduct,
 } from '@packages/shared-types';
 import { canMergeCartLines, canonicalModifierKey } from '../domain/merge';
-import { CartBusyError, SessionNotActiveError, ValidationError } from '../domain/errors';
+import {
+  CartBusyError,
+  ProductUnavailableError,
+  SessionNotActiveError,
+  SessionNotOrderableError,
+  ValidationError,
+} from '../domain/errors';
 import { MAX_ITEM_QUANTITY, validateQuantity } from '../domain/validation';
 import { assertSessionActive, OrderingSessionPort } from '../domain/sessionValidation';
 import { config } from '../config';
@@ -21,9 +31,11 @@ export class CartUseCases {
   constructor(
     private readonly cartRepo: CartRepository,
     private readonly paymentRepo?: PaymentRepository,
-    private readonly sessionService?: OrderingSessionPort,
+    private readonly sessionService?: OrderingSessionPort | SessionServicePort,
     private readonly orderRepo?: OrderRepository,
-    private readonly txCoordinator?: TransactionCoordinator
+    private readonly txCoordinator?: TransactionCoordinator,
+    private readonly catalogValidation?: CatalogValidationPort,
+    private readonly identitySettings?: IdentitySettingsPort
   ) {}
 
   private async recoverOrphanReservationIfNeeded(tenantId: string, sessionId: string): Promise<void> {
@@ -124,37 +136,119 @@ export class CartUseCases {
       // Chequeo previo con session service fuera del transaction lock para no bloquear conexiones
       if (this.sessionService) {
         await assertSessionActive(input.tenantId, input.sessionId, {
-          sessionService: this.sessionService,
+          sessionService: this.sessionService as OrderingSessionPort,
         });
+      }
+
+      if (this.identitySettings) {
+        const isStaff = ['ADMIN', 'MANAGER', 'STAFF', 'WAITER'].includes(
+          (input.userRole || '').trim().toUpperCase()
+        );
+        if (!isStaff) {
+          const mode = await this.identitySettings.getOperatingMode(input.tenantId);
+          if (mode === 'waiter_only') {
+            throw new SessionNotOrderableError('El autoservicio por QR está inactivo en modo solo meseros');
+          }
+        }
+      }
+
+      let resolvedDestination: 'kitchen' | 'bar' | undefined;
+      let catalogProduct: ValidatedProduct | undefined;
+      if (this.catalogValidation) {
+        const products = await this.catalogValidation.getOrderableProducts(input.tenantId, [input.productId]);
+        const product = products.find((p) => p.productId === input.productId);
+        if (product && product.isAvailable === false) {
+          throw new ProductUnavailableError(`El producto '${product.name}' no está disponible`);
+        }
+        catalogProduct = product;
+        if (product?.destination) {
+          resolvedDestination = product.destination;
+        }
       }
 
       await this.recoverOrphanReservationIfNeeded(input.tenantId, input.sessionId);
 
       const cartItemId = `ci-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-      const modifiers = input.modifiers.map((m) => {
-        const foundName = (input.display.modifierNames || []).find(
-          (dn) => dn.optionName
-        );
+      const displayModifierNames = Array.isArray(input.display?.modifierNames)
+        ? (input.display.modifierNames as Array<
+            | string
+            | {
+                groupName?: string;
+                optionName?: string;
+                priceDelta?: number;
+              }
+          >)
+        : [];
+      const catalogGroups = catalogProduct?.modifierGroups || [];
+
+      const modifiers = (input.modifiers || []).map((m, index) => {
+        const matchedGroup = catalogGroups.find((g) => g.groupId === m.groupId);
+        const matchedOption = matchedGroup
+          ? (matchedGroup.options || []).find((o) => o.optionId === m.optionId)
+          : undefined;
+
+        if (matchedGroup && matchedOption) {
+          return {
+            groupId: m.groupId,
+            groupName: matchedGroup.name,
+            optionId: m.optionId,
+            optionName: matchedOption.name,
+            priceDelta:
+              typeof matchedOption.priceDelta === 'number' && Number.isFinite(matchedOption.priceDelta)
+                ? matchedOption.priceDelta
+                : 0,
+          };
+        }
+
+        const displayEntry = displayModifierNames[index];
+        if (typeof displayEntry === 'string') {
+          return {
+            groupId: m.groupId,
+            groupName: matchedGroup?.name || 'Modificador',
+            optionId: m.optionId,
+            optionName: displayEntry.trim() || 'Opción',
+            priceDelta: 0,
+          };
+        }
+
+        if (displayEntry && typeof displayEntry === 'object') {
+          return {
+            groupId: m.groupId,
+            groupName: displayEntry.groupName || matchedGroup?.name || 'Modificador',
+            optionId: m.optionId,
+            optionName: displayEntry.optionName || 'Opción',
+            priceDelta:
+              typeof displayEntry.priceDelta === 'number' && Number.isFinite(displayEntry.priceDelta)
+                ? displayEntry.priceDelta
+                : 0,
+          };
+        }
+
         return {
           groupId: m.groupId,
-          groupName: foundName?.groupName || 'Modificador',
+          groupName: matchedGroup?.name || 'Modificador',
           optionId: m.optionId,
-          optionName: foundName?.optionName || 'Opción',
-          priceDelta: foundName?.priceDelta || 0,
+          optionName: 'Opción',
+          priceDelta: 0,
         };
       });
 
-      const lineDeltas = modifiers.reduce((acc, m) => acc + (m.priceDelta || 0), 0);
-      const lineTotal = (input.display.unitPrice + lineDeltas) * input.quantity;
+      const lineDeltasCents = modifiers.reduce(
+        (acc, m) => acc + Math.round((m.priceDelta || 0) * 100),
+        0
+      );
+      const unitPrice = input.display?.unitPrice || 0;
+      const lineTotal = ((Math.round(unitPrice * 100) + lineDeltasCents) * input.quantity) / 100;
 
       const newItem: CartItemDTO = {
         cartItemId,
         productId: input.productId,
-        productName: input.display.productName,
-        unitPrice: input.display.unitPrice,
+        productName: input.display?.productName || 'Producto',
+        unitPrice,
         modifiers,
         quantity: input.quantity,
         notes: input.notes,
+        destination: resolvedDestination,
         addedBy: input.addedBy,
         addedAt: new Date().toISOString(),
         lineTotal,
@@ -187,7 +281,7 @@ export class CartUseCases {
           return res.cart;
         }
 
-        // Fallback para repositorios sin soporte atómico
+        // Fallback mínimo solo para mocks parciales de CartRepository sin addItemAtomic
         const currentCart = await this.cartRepo.get(
           input.tenantId,
           input.sessionId,
@@ -239,7 +333,7 @@ export class CartUseCases {
 
       if (this.sessionService) {
         await assertSessionActive(input.tenantId, input.sessionId, {
-          sessionService: this.sessionService,
+          sessionService: this.sessionService as OrderingSessionPort,
         });
       }
 
@@ -278,7 +372,7 @@ export class CartUseCases {
     execute: async (input) => {
       if (this.sessionService) {
         await assertSessionActive(input.tenantId, input.sessionId, {
-          sessionService: this.sessionService,
+          sessionService: this.sessionService as OrderingSessionPort,
         });
       }
 

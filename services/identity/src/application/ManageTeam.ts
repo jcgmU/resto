@@ -3,8 +3,18 @@ import {
   RefreshTokenRepository,
   PasswordHasher,
   UserDTO,
+  UserRole,
+  MonitorKind,
   DomainError,
 } from '@packages/shared-types';
+
+const ALLOWED_TEAM_ROLES: readonly UserRole[] = [
+  'MANAGER',
+  'STAFF',
+  'WAITER',
+  'MONITOR',
+  'CASHIER',
+];
 
 export class ManageTeamUseCaseImpl {
   constructor(
@@ -22,29 +32,53 @@ export class ManageTeamUseCaseImpl {
     currentUserId: string;
     targetUserId: string;
     displayName?: string;
-    role?: 'MANAGER' | 'STAFF';
+    role?: UserRole | string;
+    monitorKind?: MonitorKind | string | null;
   }): Promise<UserDTO> {
     const userWithHash =
       (await this.userRepo.findWithPasswordById?.(input.targetUserId)) ||
-      (await this.userRepo.findById(input.targetUserId) as any);
+      ((await this.userRepo.findById(input.targetUserId)) as (UserDTO & { passwordHash: string }) | null);
 
     if (!userWithHash || userWithHash.tenantId !== input.tenantId) {
       throw new DomainError('NOT_FOUND', 'Usuario no encontrado');
     }
 
-    if (input.role) {
+    let nextRole: UserRole = userWithHash.role;
+    if (input.role !== undefined) {
       if (input.targetUserId === input.currentUserId) {
         throw new DomainError('FORBIDDEN', 'El administrador no puede cambiar su propio rol');
       }
-      if (input.role !== 'MANAGER' && input.role !== 'STAFF') {
-        throw new DomainError('VALIDATION_ERROR', 'Rol debe ser MANAGER o STAFF');
+      const normalizedRole = (
+        typeof input.role === 'string' ? input.role.trim().toUpperCase() : input.role
+      ) as UserRole;
+      if (!normalizedRole || !ALLOWED_TEAM_ROLES.includes(normalizedRole)) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          'Rol debe ser MANAGER, STAFF, WAITER, MONITOR o CASHIER'
+        );
       }
+      nextRole = normalizedRole;
+    }
+
+    let nextMonitorKind: MonitorKind | null = null;
+    if (nextRole === 'MONITOR') {
+      const candidateKind =
+        input.monitorKind !== undefined ? input.monitorKind : userWithHash.monitorKind;
+      if (!candidateKind || (candidateKind !== 'kitchen' && candidateKind !== 'bar')) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          'El tipo de monitor (kitchen o bar) es obligatorio para el rol MONITOR'
+        );
+      }
+      nextMonitorKind = candidateKind;
     }
 
     const updatedUser: UserDTO & { passwordHash: string } = {
       ...userWithHash,
-      displayName: input.displayName !== undefined ? input.displayName.trim() : userWithHash.displayName,
-      role: input.role !== undefined ? input.role : userWithHash.role,
+      displayName:
+        input.displayName !== undefined ? input.displayName.trim() : userWithHash.displayName,
+      role: nextRole,
+      monitorKind: nextMonitorKind,
       updatedAt: new Date(),
     };
 
@@ -63,7 +97,7 @@ export class ManageTeamUseCaseImpl {
   }): Promise<UserDTO> {
     const userWithHash =
       (await this.userRepo.findWithPasswordById?.(input.targetUserId)) ||
-      (await this.userRepo.findById(input.targetUserId) as any);
+      ((await this.userRepo.findById(input.targetUserId)) as (UserDTO & { passwordHash: string }) | null);
 
     if (!userWithHash || userWithHash.tenantId !== input.tenantId) {
       throw new DomainError('NOT_FOUND', 'Usuario no encontrado');
@@ -93,14 +127,21 @@ export class ManageTeamUseCaseImpl {
   }): Promise<{ message: string; password?: string }> {
     const userWithHash =
       (await this.userRepo.findWithPasswordById?.(input.targetUserId)) ||
-      (await this.userRepo.findById(input.targetUserId) as any);
+      ((await this.userRepo.findById(input.targetUserId)) as (UserDTO & { passwordHash: string }) | null);
 
     if (!userWithHash || userWithHash.tenantId !== input.tenantId) {
       throw new DomainError('NOT_FOUND', 'Usuario no encontrado');
     }
 
-    const passwordToSet = input.newPassword || `Resto${Math.floor(100000 + Math.random() * 900000)}!`;
-    if (passwordToSet.length < 8) {
+    const passwordToSet =
+      input.newPassword !== undefined
+        ? input.newPassword
+        : `Resto${Math.floor(100000 + Math.random() * 900000)}!`;
+    if (
+      typeof passwordToSet !== 'string' ||
+      !passwordToSet.trim() ||
+      passwordToSet.length < 8
+    ) {
       throw new DomainError('VALIDATION_ERROR', 'Password must be at least 8 characters');
     }
 

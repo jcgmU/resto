@@ -51,12 +51,13 @@ function getFreePort() {
 export async function waitForHttp(url, timeoutMs = 30000) {
   const start = Date.now();
   let lastReason = 'no response';
+  const acceptedStatuses = new Set(['ok', 'live', 'ready']);
   while (Date.now() - start < timeoutMs) {
     try {
       const res = await fetch(url);
       if (res.status === 200) {
         const body = await res.json().catch(() => null);
-        if (body && body.status === 'ok') {
+        if (body && acceptedStatuses.has(body.status)) {
           return true;
         }
         lastReason = `HTTP 200 with invalid body ${JSON.stringify(body)}`;
@@ -108,17 +109,21 @@ export function createHarnessController({
   }
 
   function prepareDistGenerated() {
-    if (!fs.existsSync(identityDistGen)) {
+    const identityExisted = fs.existsSync(identityDistGen);
+    if (!fs.existsSync(path.join(identityDistGen, 'client', 'index.js'))) {
       fs.cpSync(identitySrcGen, identityDistGen, {
         recursive: true,
+        force: true,
       });
-      createdIdentityDistGenerated = true;
+      if (!identityExisted) createdIdentityDistGenerated = true;
     }
-    if (!fs.existsSync(catalogDistGen)) {
+    const catalogExisted = fs.existsSync(catalogDistGen);
+    if (!fs.existsSync(path.join(catalogDistGen, 'client', 'index.js'))) {
       fs.cpSync(catalogSrcGen, catalogDistGen, {
         recursive: true,
+        force: true,
       });
-      createdCatalogDistGenerated = true;
+      if (!catalogExisted) createdCatalogDistGenerated = true;
     }
   }
 
@@ -134,11 +139,17 @@ export function createHarnessController({
     for (const proc of activeProcesses) {
       try {
         if (proc && !proc.killed && proc.pid) {
-          process.kill(-proc.pid, 'SIGTERM');
+          if (process.platform === 'win32') {
+            proc.kill('SIGTERM');
+          } else {
+            process.kill(-proc.pid, 'SIGTERM');
+          }
         }
       } catch (_) {
         try {
-          process.kill(proc.pid, 'SIGKILL');
+          if (proc?.pid) {
+            process.kill(proc.pid, 'SIGKILL');
+          }
         } catch (_) {}
       }
     }
@@ -230,6 +241,18 @@ export async function main() {
     const sessionRedisUrl = `redis://127.0.0.1:${redisPort}/0`;
     const orderingRedisUrl = `redis://127.0.0.1:${redisPort}/1`;
     const jwtSecret = 'super-secret-jwt-key-hardening-test';
+    const internalSharedSecret = 'super-secret-internal-key-hardening-test';
+
+    const identityPort = await getFreePort();
+    const catalogPort = await getFreePort();
+    const sessionPort = await getFreePort();
+    const orderingPort = await getFreePort();
+    const gatewayPort = await getFreePort();
+
+    const identityInternalUrl = `http://127.0.0.1:${identityPort}`;
+    const catalogInternalUrl = `http://127.0.0.1:${catalogPort}/graphql`;
+    const sessionInternalUrl = `http://127.0.0.1:${sessionPort}`;
+    const orderingInternalUrl = `http://127.0.0.1:${orderingPort}`;
 
     log(`Discovered Ephemeral Ports: Postgres=${pgPort}, Redis=${redisPort}`);
     log(`Database URLs configured (credentials masked):`);
@@ -279,13 +302,22 @@ export async function main() {
     // Step 7: Run test:real suites
     log('--- Running test:real suites ---');
 
+    const sharedInternalEnv = {
+      JWT_SECRET: jwtSecret,
+      INTERNAL_SHARED_SECRET: internalSharedSecret,
+      IDENTITY_INTERNAL_URL: identityInternalUrl,
+      CATALOG_INTERNAL_URL: catalogInternalUrl,
+      SESSION_INTERNAL_URL: sessionInternalUrl,
+      ORDERING_INTERNAL_URL: orderingInternalUrl,
+    };
+
     log('Testing @services/identity...');
     exec('pnpm --filter @services/identity run test:real', {
       env: {
         ...process.env,
+        ...sharedInternalEnv,
         IDENTITY_DATABASE_URL: identityDbUrl,
         DATABASE_URL: identityDbUrl,
-        JWT_SECRET: jwtSecret,
       },
       stdio: 'inherit',
     });
@@ -294,9 +326,9 @@ export async function main() {
     exec('pnpm --filter @services/catalog run test:real', {
       env: {
         ...process.env,
+        ...sharedInternalEnv,
         CATALOG_DATABASE_URL: catalogDbUrl,
         DATABASE_URL: catalogDbUrl,
-        JWT_SECRET: jwtSecret,
       },
       stdio: 'inherit',
     });
@@ -305,8 +337,8 @@ export async function main() {
     exec('pnpm --filter @services/session run test:real', {
       env: {
         ...process.env,
+        ...sharedInternalEnv,
         REDIS_URL: sessionRedisUrl,
-        JWT_SECRET: jwtSecret,
       },
       stdio: 'inherit',
     });
@@ -315,19 +347,25 @@ export async function main() {
     exec('pnpm --filter @services/ordering run test:real', {
       env: {
         ...process.env,
+        ...sharedInternalEnv,
         ORDERING_DATABASE_URL: orderingDbUrl,
         DATABASE_URL: orderingDbUrl,
         REDIS_URL: orderingRedisUrl,
-        JWT_SECRET: jwtSecret,
       },
       stdio: 'inherit',
     });
 
-    log('Testing @services/gateway...');
+    log('Testing @services/gateway (including real role matrix I8)...');
     exec('pnpm --filter @services/gateway run test:real', {
       env: {
         ...process.env,
-        JWT_SECRET: jwtSecret,
+        ...sharedInternalEnv,
+        IDENTITY_DATABASE_URL: identityDbUrl,
+        CATALOG_DATABASE_URL: catalogDbUrl,
+        ORDERING_DATABASE_URL: orderingDbUrl,
+        REDIS_URL: sessionRedisUrl,
+        SESSION_REDIS_URL: sessionRedisUrl,
+        ORDERING_REDIS_URL: orderingRedisUrl,
       },
       stdio: 'inherit',
     });
@@ -339,12 +377,6 @@ export async function main() {
       log('--- Building services & spawning 5 isolated HTTP services for gateway traversal ---');
       exec('pnpm --filter "./services/*" -r run build');
       defaultController.prepareDistGenerated();
-
-      const identityPort = await getFreePort();
-      const catalogPort = await getFreePort();
-      const sessionPort = await getFreePort();
-      const orderingPort = await getFreePort();
-      const gatewayPort = await getFreePort();
 
       log(`Assigned Service Ports: identity=${identityPort}, catalog=${catalogPort}, session=${sessionPort}, ordering=${orderingPort}, gateway=${gatewayPort}`);
 
@@ -358,6 +390,7 @@ export async function main() {
             IDENTITY_DATABASE_URL: identityDbUrl,
             DATABASE_URL: identityDbUrl,
             JWT_SECRET: jwtSecret,
+            INTERNAL_SHARED_SECRET: internalSharedSecret,
             NODE_ENV: 'development',
           },
         },
@@ -370,6 +403,7 @@ export async function main() {
             CATALOG_DATABASE_URL: catalogDbUrl,
             DATABASE_URL: catalogDbUrl,
             JWT_SECRET: jwtSecret,
+            INTERNAL_SHARED_SECRET: internalSharedSecret,
             NODE_ENV: 'development',
           },
         },
@@ -381,6 +415,9 @@ export async function main() {
             PORT: String(sessionPort),
             REDIS_URL: sessionRedisUrl,
             JWT_SECRET: jwtSecret,
+            INTERNAL_SHARED_SECRET: internalSharedSecret,
+            IDENTITY_INTERNAL_URL: identityInternalUrl,
+            ORDERING_INTERNAL_URL: orderingInternalUrl,
             NODE_ENV: 'development',
           },
         },
@@ -394,24 +431,31 @@ export async function main() {
             ORDERING_DATABASE_URL: orderingDbUrl,
             DATABASE_URL: orderingDbUrl,
             REDIS_URL: orderingRedisUrl,
-            CATALOG_INTERNAL_URL: `http://127.0.0.1:${catalogPort}/graphql`,
-            SESSION_INTERNAL_URL: `http://127.0.0.1:${sessionPort}`,
+            CATALOG_INTERNAL_URL: catalogInternalUrl,
+            SESSION_INTERNAL_URL: sessionInternalUrl,
+            IDENTITY_INTERNAL_URL: identityInternalUrl,
             JWT_SECRET: jwtSecret,
+            INTERNAL_SHARED_SECRET: internalSharedSecret,
             NODE_ENV: 'development',
           },
         },
         {
           name: 'gateway',
           dir: 'services/gateway',
-          url: `http://127.0.0.1:${gatewayPort}/health`,
+          url: `http://127.0.0.1:${gatewayPort}/health/live`,
           env: {
             PORT: String(gatewayPort),
             GATEWAY_PORT: String(gatewayPort),
-            IDENTITY_SERVICE_URL: `http://127.0.0.1:${identityPort}`,
+            IDENTITY_SERVICE_URL: identityInternalUrl,
             CATALOG_SERVICE_URL: `http://127.0.0.1:${catalogPort}`,
-            SESSION_SERVICE_URL: `http://127.0.0.1:${sessionPort}`,
-            ORDERING_SERVICE_URL: `http://127.0.0.1:${orderingPort}`,
+            SESSION_SERVICE_URL: sessionInternalUrl,
+            ORDERING_SERVICE_URL: orderingInternalUrl,
+            IDENTITY_INTERNAL_URL: identityInternalUrl,
+            CATALOG_INTERNAL_URL: catalogInternalUrl,
+            SESSION_INTERNAL_URL: sessionInternalUrl,
+            ORDERING_INTERNAL_URL: orderingInternalUrl,
             JWT_SECRET: jwtSecret,
+            INTERNAL_SHARED_SECRET: internalSharedSecret,
             NODE_ENV: 'development',
           },
         },
@@ -419,23 +463,15 @@ export async function main() {
 
       for (const svc of serviceDefs) {
         log(`Starting ${svc.name} service on port ${svc.env.PORT || svc.env.GATEWAY_PORT}...`);
-        // Use pnpm exec ts-node src/index.ts if ts-node is installed locally in the workspace,
-        // otherwise fall back cleanly to node dist/index.js (offline-safe, zero network downloads).
-        const proc = spawn('sh', ['-c', 'pnpm exec ts-node src/index.ts 2>/dev/null || node dist/index.js'], {
+        const proc = spawn(process.execPath, ['dist/index.js'], {
           cwd: path.resolve(ROOT_DIR, svc.dir),
           env: { ...process.env, ...svc.env },
-          detached: true,
+          detached: process.platform !== 'win32',
           stdio: ['ignore', 'pipe', 'pipe'],
         });
 
-        proc.stdout.on('data', (d) => {
-          // un-comment if debugging service logs:
-          // process.stdout.write(`[${svc.name}] ${d}`);
-        });
-        proc.stderr.on('data', (d) => {
-          // un-comment if debugging service logs:
-          // process.stderr.write(`[${svc.name}:err] ${d}`);
-        });
+        proc.stdout.on('data', () => {});
+        proc.stderr.on('data', () => {});
 
         defaultController.registerProcess(proc);
       }
@@ -446,17 +482,42 @@ export async function main() {
         log(`Service ${svc.name} is healthy at ${svc.url}`);
       }
 
-      // Verify Gateway aggregation health check
-      log('Verifying Gateway aggregation health endpoint...');
-      const gwRes = await fetch(`http://127.0.0.1:${gatewayPort}/health`);
-      if (!gwRes.ok) {
-        throw new Error(`Gateway health check failed with status ${gwRes.status}`);
+      // Verify Gateway liveness (/health/live & /health) and readiness (/health/ready)
+      log('Verifying Gateway /health/live and /health/ready endpoints...');
+      const gwLiveRes = await fetch(`http://127.0.0.1:${gatewayPort}/health/live`);
+      if (!gwLiveRes.ok) {
+        throw new Error(`Gateway /health/live failed with status ${gwLiveRes.status}`);
       }
-      const gwData = await gwRes.json();
-      log(`Gateway responded with: ${JSON.stringify(gwData)}`);
+      const gwLiveData = await gwLiveRes.json();
+      log(`Gateway /health/live responded with: ${JSON.stringify(gwLiveData)}`);
+      if (gwLiveData.status !== 'live') {
+        throw new Error(`Gateway /health/live expected status "live", got: ${JSON.stringify(gwLiveData)}`);
+      }
 
-      if (gwData.status !== 'ok') {
-        throw new Error(`Gateway returned non-ok status: ${JSON.stringify(gwData)}`);
+      const gwAliasRes = await fetch(`http://127.0.0.1:${gatewayPort}/health`);
+      if (!gwAliasRes.ok) {
+        throw new Error(`Gateway /health failed with status ${gwAliasRes.status}`);
+      }
+      const gwAliasData = await gwAliasRes.json();
+      if (gwAliasData.status !== 'live') {
+        throw new Error(`Gateway /health expected status "live", got: ${JSON.stringify(gwAliasData)}`);
+      }
+
+      const gwReadyRes = await fetch(`http://127.0.0.1:${gatewayPort}/health/ready`);
+      if (gwReadyRes.status !== 200) {
+        const bodyText = await gwReadyRes.text().catch(() => '');
+        throw new Error(`Gateway /health/ready failed with status ${gwReadyRes.status}: ${bodyText}`);
+      }
+      const gwReadyData = await gwReadyRes.json();
+      log(`Gateway /health/ready responded with: ${JSON.stringify(gwReadyData)}`);
+      if (
+        gwReadyData.status !== 'ready' ||
+        gwReadyData.services?.identity !== 'up' ||
+        gwReadyData.services?.catalog !== 'up' ||
+        gwReadyData.services?.session !== 'up' ||
+        gwReadyData.services?.ordering !== 'up'
+      ) {
+        throw new Error(`Gateway /health/ready returned incomplete readiness: ${JSON.stringify(gwReadyData)}`);
       }
 
       const gwBase = `http://127.0.0.1:${gatewayPort}`;
@@ -626,11 +687,20 @@ export async function main() {
       }
       log('[E2E 2/6] Catalog & Tenant Isolation passed.');
 
-      // 3. Mesa y Sesión QR (U7 / H9)
+      // 3. Mesa y Sesión QR (U7 / H9 / Q4)
       log('[E2E 3/6] Testing Table & QR Session via Gateway...');
+      const createZoneRes = await gwRequest('POST', '/v1/zones', {
+        token: adminTokenA,
+        body: { name: 'Salón Principal' },
+      });
+      const e2eZoneId = createZoneRes.data?.id ?? createZoneRes.data?.zoneId;
+      if (createZoneRes.status !== 201 || !e2eZoneId) {
+        throw new Error(`[E2E 3/6] Create zone failed: status=${createZoneRes.status} body=${JSON.stringify(createZoneRes.data)}`);
+      }
+
       const createTableRes = await gwRequest('POST', '/v1/tables', {
         token: adminTokenA,
-        body: { label: 'Mesa 1' },
+        body: { label: 'Mesa 1', zoneId: e2eZoneId },
       });
       if (createTableRes.status !== 201 || !createTableRes.data?.tableId) {
         throw new Error(`[E2E 3/6] Create table failed: status=${createTableRes.status} body=${JSON.stringify(createTableRes.data)}`);
@@ -798,26 +868,32 @@ export async function main() {
         token: guestToken,
         body: { productId: productAId, quantity: 1 },
       });
-      if (postPaidCartRes.status !== 409 || postPaidCartRes.data?.error?.code !== 'SESSION_NOT_ACTIVE') {
-        throw new Error(`[E2E 6/6] Post-payment POST /v1/cart/items must return 409 SESSION_NOT_ACTIVE, got status=${postPaidCartRes.status} body=${JSON.stringify(postPaidCartRes.data)}`);
+      if (
+        postPaidCartRes.status !== 409 ||
+        !['SESSION_NOT_ORDERABLE', 'SESSION_NOT_ACTIVE'].includes(postPaidCartRes.data?.error?.code)
+      ) {
+        throw new Error(`[E2E 6/6] Post-payment POST /v1/cart/items must return 409 SESSION_NOT_ORDERABLE/SESSION_NOT_ACTIVE, got status=${postPaidCartRes.status} body=${JSON.stringify(postPaidCartRes.data)}`);
       }
 
       const postPaidOrderRes = await gwRequest('POST', '/v1/orders/confirm', {
         token: guestToken,
         body: { tableId },
       });
-      if (postPaidOrderRes.status !== 409 || postPaidOrderRes.data?.error?.code !== 'SESSION_NOT_ACTIVE') {
-        throw new Error(`[E2E 6/6] Post-payment POST /v1/orders/confirm must return 409 SESSION_NOT_ACTIVE, got status=${postPaidOrderRes.status} body=${JSON.stringify(postPaidOrderRes.data)}`);
+      if (
+        postPaidOrderRes.status !== 409 ||
+        !['SESSION_NOT_ORDERABLE', 'SESSION_NOT_ACTIVE'].includes(postPaidOrderRes.data?.error?.code)
+      ) {
+        throw new Error(`[E2E 6/6] Post-payment POST /v1/orders/confirm must return 409 SESSION_NOT_ORDERABLE/SESSION_NOT_ACTIVE, got status=${postPaidOrderRes.status} body=${JSON.stringify(postPaidOrderRes.data)}`);
       }
       log('[E2E 6/6] Checkout & Post-payment Rejection passed.');
 
       // 7. Gestión de Mesas en Lote vía Gateway (mesas-lote)
       log('[E2E 7/7] Testing Batch Table Management via Gateway (mesas-lote)...');
 
-      // 1. POST /v1/tables/batch con prefix 'Terraza' (count: 5, start: 1)
+      // 1. POST /v1/tables/batch con prefix 'Terraza' (count: 5, start: 1) y zoneId obligatorio (Q4)
       const batchCreateRes = await gwRequest('POST', '/v1/tables/batch', {
         token: adminTokenA,
-        body: { prefix: 'Terraza', count: 5, start: 1 },
+        body: { prefix: 'Terraza', count: 5, start: 1, zoneId: e2eZoneId },
       });
       if (
         batchCreateRes.status !== 201 ||
@@ -848,7 +924,7 @@ export async function main() {
       // 2. Conflicto 409 al reusar label existente (insensible a mayúsculas/espacios)
       const conflictRes = await gwRequest('POST', '/v1/tables/batch', {
         token: adminTokenA,
-        body: { labels: ['  terraza 1  '] },
+        body: { labels: ['  terraza 1  '], zoneId: e2eZoneId },
       });
       if (
         conflictRes.status !== 409 ||
@@ -886,7 +962,8 @@ export async function main() {
       if (
         updatedT1?.label !== 'Terraza 2' ||
         updatedT2?.label !== 'Terraza 1' ||
-        updatedT3?.status !== 'inactive'
+        updatedT3?.status !== 'DISABLED' ||
+        updatedT3?.lifecycle !== 'inactive'
       ) {
         throw new Error(
           `[E2E 7/7] PATCH /v1/tables/batch swap verification failed: ${JSON.stringify(
@@ -997,7 +1074,7 @@ export async function main() {
 
       const recreateRes = await gwRequest('POST', '/v1/tables/batch', {
         token: adminTokenA,
-        body: { labels: ['Terraza 5'] },
+        body: { labels: ['Terraza 5'], zoneId: e2eZoneId },
       });
       if (
         recreateRes.status !== 201 ||
@@ -1020,7 +1097,7 @@ export async function main() {
       // 7. Guards de rol STAFF (403 Forbidden)
       const staffCreateRes = await gwRequest('POST', '/v1/tables/batch', {
         token: staffTokenA,
-        body: { labels: ['Staff 1'] },
+        body: { labels: ['Staff 1'], zoneId: e2eZoneId },
       });
       if (staffCreateRes.status !== 403) {
         throw new Error(

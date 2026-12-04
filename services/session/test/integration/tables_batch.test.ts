@@ -3,29 +3,42 @@ import { createSeededSessionTestApp } from '../helpers/sessionTestApp';
 import {
   InMemoryTableRepository,
   InMemoryTableSessionRepository,
+  InMemoryZoneRepository,
+  InMemoryReservationRepository,
 } from '../../src/infrastructure/fakes/InMemorySessionAdapters';
 import { createSessionApp } from '../../src/app';
 
-describe('Tables Batch HTTP Integration Tests', () => {
+describe('Tables Batch HTTP Integration Tests (Q4)', () => {
   const tenantId = 'tenant-batch-test';
+  const defaultZoneId = 'zone-1';
 
   function createFreshApp() {
-    const tableRepo = new InMemoryTableRepository();
     const sessionRepo = new InMemoryTableSessionRepository();
+    const zoneRepo = new InMemoryZoneRepository();
+    const reservationRepo = new InMemoryReservationRepository();
+    const tableRepo = new InMemoryTableRepository(sessionRepo, reservationRepo);
     tableRepo.tables = [];
-    const app = createSessionApp({ tableRepo, sessionRepo });
-    return { app, tableRepo, sessionRepo };
+
+    zoneRepo.zones.push({
+      id: defaultZoneId,
+      tenantId,
+      name: 'Principal',
+      sortOrder: 1,
+    });
+
+    const app = createSessionApp({ tableRepo, sessionRepo, zoneRepo, reservationRepo });
+    return { app, tableRepo, sessionRepo, zoneRepo, reservationRepo };
   }
 
   describe('POST /tables/batch & POST /tables', () => {
-    test('crea mesas en lote con { prefix, count, start } y con { labels } -> 201 { tables }', async () => {
+    test('crea mesas en lote con { prefix, count, start, zoneId } y con { labels, zoneId, capacity } -> 201 { tables } con Q4 status y lifecycle', async () => {
       const { app } = createFreshApp();
 
       const resPrefix = await request(app)
         .post('/tables/batch')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
-        .send({ prefix: 'Terraza', count: 3, start: 10 });
+        .send({ prefix: 'Terraza', count: 3, start: 10, zoneId: defaultZoneId });
 
       expect(resPrefix.status).toBe(201);
       expect(resPrefix.body.tables).toHaveLength(3);
@@ -34,6 +47,12 @@ describe('Tables Batch HTTP Integration Tests', () => {
         'Terraza 11',
         'Terraza 12',
       ]);
+      expect(resPrefix.body.tables[0]).toMatchObject({
+        zoneId: defaultZoneId,
+        capacity: 4,
+        status: 'AVAILABLE',
+        lifecycle: 'active',
+      });
       expect(resPrefix.body.tables[0].qrKey).toBeUndefined();
       expect(resPrefix.body.tables[0].labelKey).toBeUndefined();
 
@@ -41,11 +60,55 @@ describe('Tables Batch HTTP Integration Tests', () => {
         .post('/tables/batch')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'manager')
-        .send({ labels: ['Barra 1', 'Barra 2'] });
+        .send({ labels: ['Barra 1', 'Barra 2'], zoneId: defaultZoneId, capacity: 6, status: 'DISABLED' });
 
       expect(resLabels.status).toBe(201);
       expect(resLabels.body.tables).toHaveLength(2);
       expect(resLabels.body.tables.map((t: any) => t.label)).toEqual(['Barra 1', 'Barra 2']);
+      expect(resLabels.body.tables[0]).toMatchObject({
+        zoneId: defaultZoneId,
+        capacity: 6,
+        status: 'DISABLED',
+        lifecycle: 'inactive',
+      });
+    });
+
+    test('POST /tables y POST /tables/batch exigen zoneId y rechazan OCCUPIED/RESERVED con 400 VALIDATION_ERROR', async () => {
+      const { app } = createFreshApp();
+
+      const missingZoneSingle = await request(app)
+        .post('/tables')
+        .set('x-tenant-id', tenantId)
+        .set('x-user-role', 'admin')
+        .send({ label: 'Sin Zona' });
+      expect(missingZoneSingle.status).toBe(400);
+      expect(missingZoneSingle.body.error.code).toBe('VALIDATION_ERROR');
+
+      const missingZoneBatch = await request(app)
+        .post('/tables/batch')
+        .set('x-tenant-id', tenantId)
+        .set('x-user-role', 'admin')
+        .send({ labels: ['M1', 'M2'] });
+      expect(missingZoneBatch.status).toBe(400);
+      expect(missingZoneBatch.body.error.code).toBe('VALIDATION_ERROR');
+
+      for (const forbiddenWriteStatus of ['OCCUPIED', 'RESERVED']) {
+        const badSingle = await request(app)
+          .post('/tables')
+          .set('x-tenant-id', tenantId)
+          .set('x-user-role', 'admin')
+          .send({ label: `M-${forbiddenWriteStatus}`, zoneId: defaultZoneId, status: forbiddenWriteStatus });
+        expect(badSingle.status).toBe(400);
+        expect(badSingle.body.error.code).toBe('VALIDATION_ERROR');
+
+        const badBatch = await request(app)
+          .post('/tables/batch')
+          .set('x-tenant-id', tenantId)
+          .set('x-user-role', 'admin')
+          .send({ labels: ['B1'], zoneId: defaultZoneId, status: forbiddenWriteStatus });
+        expect(badBatch.status).toBe(400);
+        expect(badBatch.body.error.code).toBe('VALIDATION_ERROR');
+      }
     });
 
     test('POST /tables/batch y POST /tables rechazan duplicados case/trim-insensitive -> 409 TABLE_LABEL_TAKEN con error.details.conflicts y 0 creadas', async () => {
@@ -56,7 +119,7 @@ describe('Tables Batch HTTP Integration Tests', () => {
         .post('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
-        .send({ label: 'Mesa 1' });
+        .send({ label: 'Mesa 1', zoneId: defaultZoneId });
       expect(resInit.status).toBe(201);
 
       // POST /tables con duplicado case/trim-insensitive
@@ -64,7 +127,7 @@ describe('Tables Batch HTTP Integration Tests', () => {
         .post('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
-        .send({ label: '  mESA 1  ' });
+        .send({ label: '  mESA 1  ', zoneId: defaultZoneId });
 
       expect(resSingleDup.status).toBe(409);
       expect(resSingleDup.body.error.code).toBe('TABLE_LABEL_TAKEN');
@@ -75,7 +138,7 @@ describe('Tables Batch HTTP Integration Tests', () => {
         .post('/tables/batch')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
-        .send({ labels: ['Mesa Nueva', '  MESA 1 '] });
+        .send({ labels: ['Mesa Nueva', '  MESA 1 '], zoneId: defaultZoneId });
 
       expect(resBatchDup.status).toBe(409);
       expect(resBatchDup.body.error.code).toBe('TABLE_LABEL_TAKEN');
@@ -88,19 +151,23 @@ describe('Tables Batch HTTP Integration Tests', () => {
         .set('x-user-role', 'staff');
       expect(listRes.status).toBe(200);
       expect(listRes.body).toHaveLength(1);
-      expect(listRes.body[0].label).toBe('Mesa 1');
+      expect(listRes.body[0]).toMatchObject({
+        label: 'Mesa 1',
+        status: 'AVAILABLE',
+        lifecycle: 'active',
+      });
     });
   });
 
   describe('PATCH /tables/batch & PATCH /tables/:tableId', () => {
-    test('PATCH /tables/batch permite swap A <-> B -> 200 { tables }', async () => {
+    test('PATCH /tables/batch permite swap A <-> B -> 200 { tables } con status efectivo y lifecycle', async () => {
       const { app } = createFreshApp();
 
       const created = await request(app)
         .post('/tables/batch')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
-        .send({ labels: ['Mesa A', 'Mesa B'] });
+        .send({ labels: ['Mesa A', 'Mesa B'], zoneId: defaultZoneId });
 
       const [tableA, tableB] = created.body.tables;
 
@@ -120,35 +187,38 @@ describe('Tables Batch HTTP Integration Tests', () => {
       expect(swapRes.body.tables[0]).toMatchObject({
         tableId: tableA.tableId,
         label: 'Mesa B',
-        status: 'inactive',
+        status: 'DISABLED',
+        lifecycle: 'inactive',
       });
       expect(swapRes.body.tables[1]).toMatchObject({
         tableId: tableB.tableId,
         label: 'Mesa A',
-        status: 'active',
+        status: 'AVAILABLE',
+        lifecycle: 'active',
       });
     });
 
-    test('PATCH /tables/batch con status: deleted -> 400 VALIDATION_ERROR; con tableId inexistente o deleted -> 404 TABLE_NOT_FOUND', async () => {
+    test('PATCH /tables/batch con status: deleted/OCCUPIED/RESERVED -> 400 VALIDATION_ERROR; con tableId inexistente o deleted -> 404 TABLE_NOT_FOUND', async () => {
       const { app } = createFreshApp();
 
       const created = await request(app)
         .post('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
-        .send({ label: 'Mesa 1' });
+        .send({ label: 'Mesa 1', zoneId: defaultZoneId });
       const table1 = created.body;
 
-      // status: 'deleted' -> 400 VALIDATION_ERROR
-      const resInvalidStatus = await request(app)
-        .patch('/tables/batch')
-        .set('x-tenant-id', tenantId)
-        .set('x-user-role', 'admin')
-        .send({
-          updates: [{ tableId: table1.tableId, status: 'deleted' }],
-        });
-      expect(resInvalidStatus.status).toBe(400);
-      expect(resInvalidStatus.body.error.code).toBe('VALIDATION_ERROR');
+      for (const badStatus of ['deleted', 'OCCUPIED', 'RESERVED']) {
+        const resInvalidStatus = await request(app)
+          .patch('/tables/batch')
+          .set('x-tenant-id', tenantId)
+          .set('x-user-role', 'admin')
+          .send({
+            updates: [{ tableId: table1.tableId, status: badStatus }],
+          });
+        expect(resInvalidStatus.status).toBe(400);
+        expect(resInvalidStatus.body.error.code).toBe('VALIDATION_ERROR');
+      }
 
       // tableId inexistente -> 404 TABLE_NOT_FOUND
       const resNotFound = await request(app)
@@ -180,14 +250,14 @@ describe('Tables Batch HTTP Integration Tests', () => {
       expect(resDeletedUpdate.body.error.code).toBe('TABLE_NOT_FOUND');
     });
 
-    test('PATCH /tables/:tableId individual -> 200 y conflicto de label -> 409 TABLE_LABEL_TAKEN', async () => {
+    test('PATCH /tables/:tableId individual -> 200 (acepta ambos vocabularios) y conflicto de label -> 409 TABLE_LABEL_TAKEN', async () => {
       const { app } = createFreshApp();
 
       const created = await request(app)
         .post('/tables/batch')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
-        .send({ labels: ['Mesa 1', 'Mesa 2'] });
+        .send({ labels: ['Mesa 1', 'Mesa 2'], zoneId: defaultZoneId });
 
       const [t1, t2] = created.body.tables;
 
@@ -201,7 +271,20 @@ describe('Tables Batch HTTP Integration Tests', () => {
       expect(patchOk.body).toMatchObject({
         tableId: t1.tableId,
         label: 'Mesa 1 VIP',
-        status: 'inactive',
+        status: 'DISABLED',
+        lifecycle: 'inactive',
+      });
+
+      const patchBack = await request(app)
+        .patch(`/tables/${t1.tableId}`)
+        .set('x-tenant-id', tenantId)
+        .set('x-user-role', 'manager')
+        .send({ status: 'AVAILABLE' });
+      expect(patchBack.status).toBe(200);
+      expect(patchBack.body).toMatchObject({
+        tableId: t1.tableId,
+        status: 'AVAILABLE',
+        lifecycle: 'active',
       });
 
       const patchConflict = await request(app)
@@ -223,7 +306,7 @@ describe('Tables Batch HTTP Integration Tests', () => {
         .post('/tables/batch')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
-        .send({ labels: ['Mesa Libre', 'Mesa Ocupada'] });
+        .send({ labels: ['Mesa Libre', 'Mesa Ocupada'], zoneId: defaultZoneId });
 
       const [freeTable, busyTable] = created.body.tables;
       const busyStored = await tableRepo.findById(tenantId, busyTable.tableId);
@@ -263,7 +346,7 @@ describe('Tables Batch HTTP Integration Tests', () => {
         .post('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
-        .send({ label: 'Mesa Activa' });
+        .send({ label: 'Mesa Activa', zoneId: defaultZoneId });
 
       const stored = await tableRepo.findById(tenantId, created.body.tableId);
       await request(app).post('/sessions/open').send({
@@ -298,7 +381,7 @@ describe('Tables Batch HTTP Integration Tests', () => {
         .post('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
-        .send({ label: 'Mesa Temporal' });
+        .send({ label: 'Mesa Temporal', zoneId: defaultZoneId });
 
       const tableId = created.body.tableId;
       const beforeDelete = await tableRepo.findById(tenantId, tableId);
@@ -348,7 +431,7 @@ describe('Tables Batch HTTP Integration Tests', () => {
         .post('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
-        .send({ label: 'Mesa Temporal' });
+        .send({ label: 'Mesa Temporal', zoneId: defaultZoneId });
       expect(recreated.status).toBe(201);
       expect(recreated.body.label).toBe('Mesa Temporal');
       expect(recreated.body.tableId).not.toBe(tableId);
@@ -363,7 +446,7 @@ describe('Tables Batch HTTP Integration Tests', () => {
         .post('/tables/batch')
         .set('x-tenant-id', 'tenant-100')
         .set('x-user-role', 'staff')
-        .send({ labels: ['Mesa Staff'] });
+        .send({ labels: ['Mesa Staff'], zoneId: defaultZoneId });
       expect(resCreateBatch.status).toBe(403);
       expect(resCreateBatch.body.error.code).toBe('FORBIDDEN');
 
@@ -399,13 +482,15 @@ describe('Tables Batch HTTP Integration Tests', () => {
     });
 
     test('aislamiento entre tenants: tenant B no ve ni muta mesas de tenant A (404 TABLE_NOT_FOUND / TABLES_NOT_DELETABLE)', async () => {
-      const { app } = createFreshApp();
+      const { app, zoneRepo } = createFreshApp();
+      await zoneRepo.save('tenant-A', { id: 'zone-a', tenantId: 'tenant-A', name: 'ZA', sortOrder: 1 });
+      await zoneRepo.save('tenant-B', { id: 'zone-b', tenantId: 'tenant-B', name: 'ZB', sortOrder: 1 });
 
       const createdA = await request(app)
         .post('/tables')
         .set('x-tenant-id', 'tenant-A')
         .set('x-user-role', 'admin')
-        .send({ label: 'Mesa A1' });
+        .send({ label: 'Mesa A1', zoneId: 'zone-a' });
       expect(createdA.status).toBe(201);
       const tableAId = createdA.body.tableId;
 
@@ -414,7 +499,7 @@ describe('Tables Batch HTTP Integration Tests', () => {
         .post('/tables')
         .set('x-tenant-id', 'tenant-B')
         .set('x-user-role', 'admin')
-        .send({ label: 'Mesa A1' });
+        .send({ label: 'Mesa A1', zoneId: 'zone-b' });
       expect(createdB.status).toBe(201);
 
       // Tenant B no puede editar mesa de Tenant A -> 404 TABLE_NOT_FOUND
@@ -447,7 +532,7 @@ describe('Tables Batch HTTP Integration Tests', () => {
           .post('/tables/batch')
           .set('x-tenant-id', tenantId)
           .set('x-user-role', 'admin')
-          .send({ prefix: `Lote${batch}`, count: 50, start: 1 });
+          .send({ prefix: `Lote${batch}`, count: 50, start: 1, zoneId: defaultZoneId });
         expect(res.status).toBe(201);
       }
 
@@ -455,7 +540,7 @@ describe('Tables Batch HTTP Integration Tests', () => {
         .post('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
-        .send({ label: 'Mesa 501' });
+        .send({ label: 'Mesa 501', zoneId: defaultZoneId });
       expect(overLimit.status).toBe(409);
       expect(overLimit.body.error.code).toBe('TABLE_LIMIT_EXCEEDED');
     });

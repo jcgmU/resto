@@ -10,6 +10,33 @@ export interface CatalogContext {
   isGuest?: boolean;
 }
 
+export interface ResolvedRequestIdentity {
+  tenantId?: string;
+  userId?: string;
+  role?: string;
+  sessionId?: string;
+  isGuest: boolean;
+  authError?: 'UNAUTHENTICATED';
+}
+
+export function hasValidInternalToken(req: Request): boolean {
+  const expectedSecret = process.env.INTERNAL_SHARED_SECRET;
+  if (!expectedSecret || typeof expectedSecret !== 'string' || expectedSecret.trim() === '') {
+    return false;
+  }
+  const rawToken = req.headers['x-internal-token'];
+  const token = typeof rawToken === 'string' ? rawToken : Array.isArray(rawToken) ? rawToken[0] : undefined;
+  if (!token) {
+    return false;
+  }
+  const tokenBuf = Buffer.from(token);
+  const expectedBuf = Buffer.from(expectedSecret);
+  if (tokenBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(tokenBuf, expectedBuf);
+}
+
 function verifyJwtPayload(token: string): any | null {
   const secret = process.env.JWT_SECRET;
   if (!secret || typeof secret !== 'string' || secret.trim() === '') {
@@ -64,7 +91,7 @@ function verifyJwtPayload(token: string): any | null {
   }
 }
 
-export async function buildCatalogContext({ req }: { req: Request }): Promise<CatalogContext> {
+export function resolveRequestIdentity(req: Request): ResolvedRequestIdentity {
   let tenantId = (req.headers['x-tenant-id'] as string) || undefined;
   const rawUserId = req.headers['x-user-id'];
   let userId = typeof rawUserId === 'string' ? rawUserId : Array.isArray(rawUserId) ? rawUserId[0] : undefined;
@@ -79,20 +106,24 @@ export async function buildCatalogContext({ req }: { req: Request }): Promise<Ca
   const authHeader = req.headers['authorization'];
   if (authHeader !== undefined) {
     if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
-      throw new GraphQLError('UNAUTHENTICATED', {
-        extensions: {
-          code: 'UNAUTHENTICATED',
-        },
-      });
+      return {
+        tenantId,
+        userId,
+        sessionId,
+        isGuest: false,
+        authError: 'UNAUTHENTICATED',
+      };
     }
     const token = authHeader.substring(7).trim();
     const payload = verifyJwtPayload(token);
     if (!payload) {
-      throw new GraphQLError('UNAUTHENTICATED', {
-        extensions: {
-          code: 'UNAUTHENTICATED',
-        },
-      });
+      return {
+        tenantId,
+        userId,
+        sessionId,
+        isGuest: false,
+        authError: 'UNAUTHENTICATED',
+      };
     }
 
     if (!tenantId && payload.tenantId) {
@@ -111,12 +142,13 @@ export async function buildCatalogContext({ req }: { req: Request }): Promise<Ca
     }
   }
 
-  // Raw role headers (x-user-role, x-role) are NEVER trusted for privileged roles (ADMIN, MANAGER, STAFF).
-  // A privileged role can only be granted by a cryptographically verified JWT.
-  // Raw guest indicators (x-session-id or explicit guest header) are accepted only to enforce guest demotion.
+  // Privileged roles come ONLY from a cryptographically verified JWT OR from x-user-role
+  // when a valid x-internal-token is present.
+  // Without a valid internal token, x-user-role can only degrade to guest.
   const rawUserRole = req.headers['x-user-role'];
   const rawRoleStr = typeof rawUserRole === 'string' ? rawUserRole : Array.isArray(rawUserRole) ? rawUserRole[0] : undefined;
-  const isGuestHeader = rawRoleStr && rawRoleStr.trim().toLowerCase() === 'guest';
+  const normalizedHeaderRole = rawRoleStr ? rawRoleStr.trim().toUpperCase() : undefined;
+  const isGuestHeader = normalizedHeaderRole === 'GUEST';
 
   const isGuest = Boolean(
     sessionId ||
@@ -129,14 +161,8 @@ export async function buildCatalogContext({ req }: { req: Request }): Promise<Ca
     role = 'GUEST';
   } else if (verifiedRole) {
     role = verifiedRole;
-  }
-
-  if (!tenantId) {
-    throw new GraphQLError('UNAUTHENTICATED', {
-      extensions: {
-        code: 'UNAUTHENTICATED',
-      },
-    });
+  } else if (hasValidInternalToken(req) && normalizedHeaderRole) {
+    role = normalizedHeaderRole;
   }
 
   return {
@@ -145,5 +171,25 @@ export async function buildCatalogContext({ req }: { req: Request }): Promise<Ca
     role,
     sessionId,
     isGuest,
+  };
+}
+
+export async function buildCatalogContext({ req }: { req: Request }): Promise<CatalogContext> {
+  const identity = resolveRequestIdentity(req);
+
+  if (identity.authError || !identity.tenantId) {
+    throw new GraphQLError('UNAUTHENTICATED', {
+      extensions: {
+        code: 'UNAUTHENTICATED',
+      },
+    });
+  }
+
+  return {
+    tenantId: identity.tenantId,
+    userId: identity.userId,
+    role: identity.role,
+    sessionId: identity.sessionId,
+    isGuest: identity.isGuest,
   };
 }

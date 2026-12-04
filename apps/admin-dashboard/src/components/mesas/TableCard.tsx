@@ -11,6 +11,7 @@ export interface TableCardProps {
   onEdit?: (table: TableItem) => void;
   onDelete?: (table: TableItem) => void;
   canMutate?: boolean;
+  zoneName?: string;
 }
 
 export function TableCard({
@@ -22,6 +23,7 @@ export function TableCard({
   onEdit,
   onDelete,
   canMutate,
+  zoneName,
 }: TableCardProps) {
   return (
     <BentoCard>
@@ -74,7 +76,9 @@ export function TableCard({
               color: 'var(--bento-text-muted)',
             }}
           >
-            ID: {table.tableId}
+            {table.capacity !== undefined
+              ? `${table.capacity} Puestos${zoneName ? ` • ${zoneName}` : ''}`
+              : `ID: ${table.tableId}`}
             {table.createdAt && ` • Creada: ${new Date(table.createdAt).toLocaleDateString()}`}
           </p>
         </div>
@@ -87,7 +91,7 @@ export function TableCard({
               flex: 1,
               minHeight: '40px',
               padding: '8px 12px',
-              backgroundColor: 'var(--bento-papel)',
+              backgroundColor: 'var(--bento-card-bg-solid)',
               color: 'var(--bento-text)',
               border: '1px solid var(--bento-border)',
               borderRadius: 'var(--bento-pill-radius)',
@@ -108,7 +112,7 @@ export function TableCard({
               style={{
                 minHeight: '40px',
                 padding: '8px 12px',
-                backgroundColor: 'var(--bento-papel)',
+                backgroundColor: 'var(--bento-card-bg-solid)',
                 color: 'var(--bento-text)',
                 border: '1px solid var(--bento-border)',
                 borderRadius: 'var(--bento-pill-radius)',
@@ -129,9 +133,9 @@ export function TableCard({
               style={{
                 minHeight: '40px',
                 padding: '8px 12px',
-                backgroundColor: 'var(--bento-papel)',
-                color: 'var(--bento-destructive)',
-                border: '1px solid var(--bento-destructive)',
+                backgroundColor: 'var(--bento-card-bg-solid)',
+                color: 'var(--bento-status-occupied-text)',
+                border: '1px solid var(--bento-status-occupied)',
                 borderRadius: 'var(--bento-pill-radius)',
                 fontSize: '0.875rem',
                 fontWeight: 600,
@@ -157,26 +161,34 @@ export function TableMapSlot({
   onEdit,
   onDelete,
   canMutate,
+  zoneName,
 }: TableCardProps) {
   const isOccupied = statusInfo.slotStatus === 'ocupada';
+  const isReserved = statusInfo.slotStatus === 'reservada';
   const isFree = statusInfo.slotStatus === 'libre';
 
   const slotBg = isOccupied
-    ? 'var(--bento-tinta)'
+    ? 'var(--bento-status-occupied-bg)'
+    : isReserved
+    ? 'var(--bento-status-reserved-bg)'
     : isFree
-    ? 'var(--bento-papel)'
-    : 'var(--bento-hueso)';
+    ? 'var(--bento-card-bg-solid)'
+    : 'var(--bento-subtle)';
 
   const slotFg = isOccupied
-    ? 'var(--bento-papel)'
+    ? 'var(--bento-status-occupied-text)'
+    : isReserved
+    ? 'var(--bento-status-reserved-text)'
     : isFree
     ? 'var(--bento-text)'
     : 'var(--bento-text-muted)';
 
   const slotBorder = isOccupied
-    ? '1px solid var(--bento-tinta)'
+    ? '1px solid var(--bento-status-occupied)'
+    : isReserved
+    ? '1px solid var(--bento-status-reserved)'
     : isFree
-    ? '1px dashed var(--bento-border)'
+    ? '1px dashed var(--bento-status-available)'
     : '1px solid var(--bento-border)';
 
   return (
@@ -186,7 +198,7 @@ export function TableMapSlot({
       style={{
         backgroundColor: slotBg,
         color: slotFg,
-        border: slotBorder,
+        border: selected ? '2px solid var(--bento-primary)' : slotBorder,
         borderRadius: 'var(--bento-inner-radius)',
         padding: '16px',
         minHeight: '140px',
@@ -234,10 +246,12 @@ export function TableMapSlot({
           style={{
             margin: 0,
             fontSize: '0.75rem',
-            color: isOccupied ? 'var(--bento-border)' : 'var(--bento-text-muted)',
+            color: 'var(--bento-text-muted)',
           }}
         >
-          ID: {table.tableId}
+          {table.capacity !== undefined
+            ? `${table.capacity} Puestos${zoneName ? ` • ${zoneName}` : ''}`
+            : `ID: ${table.tableId}`}
         </p>
       </div>
 
@@ -250,8 +264,8 @@ export function TableMapSlot({
             width: '100%',
             minHeight: '36px',
             padding: '6px 12px',
-            backgroundColor: isOccupied ? 'transparent' : 'var(--bento-hueso)',
-            color: slotFg,
+            backgroundColor: 'var(--bento-card-bg-solid)',
+            color: 'var(--bento-text)',
             border: '1px solid var(--bento-border)',
             borderRadius: 'var(--bento-pill-radius)',
             fontSize: '0.8rem',
@@ -270,8 +284,8 @@ export function TableMapSlot({
             style={{
               minHeight: '36px',
               padding: '6px 10px',
-              backgroundColor: isOccupied ? 'transparent' : 'var(--bento-hueso)',
-              color: slotFg,
+              backgroundColor: 'var(--bento-card-bg-solid)',
+              color: 'var(--bento-text)',
               border: '1px solid var(--bento-border)',
               borderRadius: 'var(--bento-pill-radius)',
               fontSize: '0.8rem',
@@ -291,9 +305,9 @@ export function TableMapSlot({
             style={{
               minHeight: '36px',
               padding: '6px 10px',
-              backgroundColor: isOccupied ? 'transparent' : 'var(--bento-hueso)',
-              color: 'var(--bento-destructive)',
-              border: '1px solid var(--bento-destructive)',
+              backgroundColor: 'var(--bento-card-bg-solid)',
+              color: 'var(--bento-status-occupied-text)',
+              border: '1px solid var(--bento-status-occupied)',
               borderRadius: 'var(--bento-pill-radius)',
               fontSize: '0.8rem',
               fontWeight: 600,

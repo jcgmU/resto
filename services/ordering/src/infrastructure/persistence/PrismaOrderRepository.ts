@@ -1,10 +1,12 @@
 import { PrismaClient } from '@prisma/client';
 import {
   OrderDTO,
+  OrderHistoryEventDTO,
   OrderItemDTO,
   OrderModifierDTO,
   OrderRepository,
   OrderStatus,
+  computeOrderOverdue,
 } from '@packages/shared-types';
 import {
   OrderReservationFencePort,
@@ -12,27 +14,7 @@ import {
 } from '../../application/ports/CartReservationPort';
 
 export class PrismaOrderRepository implements OrderRepository, OrderReservationFencePort {
-  private fenceTablePromise: Promise<void> | null = null;
-
   constructor(private readonly prisma: PrismaClient) {}
-
-  private async ensureFenceTable(): Promise<void> {
-    if (!this.fenceTablePromise) {
-      this.fenceTablePromise = (async () => {
-        await this.prisma.$executeRawUnsafe(`
-          CREATE TABLE IF NOT EXISTS "cart_reservation_fences" (
-            "operation_id" TEXT PRIMARY KEY,
-            "tenant_id" TEXT NOT NULL,
-            "session_id" TEXT NOT NULL,
-            "order_id" TEXT NOT NULL,
-            "status" TEXT NOT NULL,
-            "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
-          );
-        `);
-      })();
-    }
-    await this.fenceTablePromise;
-  }
 
   private mapToDTO(record: any): OrderDTO {
     const items: OrderItemDTO[] = (record.items || []).map((item: any) => {
@@ -50,9 +32,21 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
         productName: item.productName,
         unitPrice: Number(item.unitPrice),
         quantity: item.quantity,
-        notes: item.notes,
+        notes: item.notes ?? undefined,
+        destination: (item.destination as 'kitchen' | 'bar') || 'kitchen',
         modifiers,
       };
+    });
+
+    const delayMinutes = Number(record.delayMinutes ?? 0);
+    const estimatedMinutes =
+      record.estimatedMinutes != null ? Number(record.estimatedMinutes) : undefined;
+    const notes = record.notes ?? undefined;
+    const overdue = computeOrderOverdue({
+      status: record.status,
+      createdAt: record.createdAt,
+      estimatedMinutes,
+      delayMinutes,
     });
 
     return {
@@ -61,14 +55,25 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
       sessionId: record.sessionId,
       tableId: record.tableId,
       status: record.status,
+      kitchenStatus: (record.kitchenStatus as OrderStatus) || undefined,
+      barStatus: (record.barStatus as OrderStatus) || undefined,
+      destinationStatus: {
+        ...(record.kitchenStatus ? { kitchen: record.kitchenStatus as OrderStatus } : {}),
+        ...(record.barStatus ? { bar: record.barStatus as OrderStatus } : {}),
+      },
       total: Number(record.total),
       items,
+      notes,
+      estimatedMinutes,
+      delayMinutes,
+      overdue,
       createdAt: record.createdAt instanceof Date ? record.createdAt.toISOString() : record.createdAt,
       cancelledAt: record.cancelledAt
         ? record.cancelledAt instanceof Date
           ? record.cancelledAt.toISOString()
           : record.cancelledAt
         : undefined,
+      cancelReason: record.cancelReason ?? undefined,
     };
   }
 
@@ -81,7 +86,12 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
           sessionId: order.sessionId,
           tableId: order.tableId,
           status: order.status as any,
+          kitchenStatus: (order.kitchenStatus as any) ?? (order.items.some((i) => (i.destination || 'kitchen') === 'kitchen') ? 'PLACED' : null),
+          barStatus: (order.barStatus as any) ?? (order.items.some((i) => i.destination === 'bar') ? 'PLACED' : null),
           total: order.total,
+          notes: order.notes ?? null,
+          estimatedMinutes: order.estimatedMinutes ?? null,
+          delayMinutes: order.delayMinutes ?? 0,
           items: {
             create: order.items.map((item) => ({
               id: item.id,
@@ -90,6 +100,7 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
               unitPrice: item.unitPrice,
               quantity: item.quantity,
               notes: item.notes,
+              destination: item.destination || 'kitchen',
               modifiers: {
                 create: (item.modifiers || []).map((mod) => ({
                   groupId: mod.groupId,
@@ -138,7 +149,7 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
 
   async listByTenant(
     tenantId: string,
-    filter?: { status?: 'PLACED' | 'CANCELLED'; tableId?: string }
+    filter?: { status?: OrderStatus; tableId?: string }
   ): Promise<OrderDTO[]> {
     const records = await this.prisma.order.findMany({
       where: {
@@ -176,12 +187,176 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
     return records.map((r: any) => this.mapToDTO(r));
   }
 
-  async cancel(tenantId: string, id: string, cancelledAt: Date): Promise<OrderDTO> {
+  async cancel(tenantId: string, id: string, cancelledAt: Date, tx?: any): Promise<OrderDTO> {
+    const run = async (client: any): Promise<OrderDTO> => {
+      const existing = await client.order.findFirst({
+        where: { tenantId, id },
+      });
+      if (!existing) {
+        throw new Error(`Order ${id} not found`);
+      }
+      const fromStatus = existing.status;
+      const updated = await client.order.update({
+        where: { id },
+        data: {
+          status: 'CANCELLED' as any,
+          ...(existing.kitchenStatus !== null ? { kitchenStatus: 'CANCELLED' as any } : {}),
+          ...(existing.barStatus !== null ? { barStatus: 'CANCELLED' as any } : {}),
+          cancelledAt,
+        },
+        include: {
+          items: {
+            include: {
+              modifiers: true,
+            },
+          },
+        },
+      });
+
+      await client.orderStatusEvent.create({
+        data: {
+          orderId: id,
+          fromStatus,
+          toStatus: 'CANCELLED',
+          occurredAt: cancelledAt,
+        },
+      });
+
+      return this.mapToDTO(updated);
+    };
+
+    if (tx) {
+      return run(tx);
+    }
+    return this.prisma.$transaction(run);
+  }
+
+  async cancelForCheckout(
+    tenantId: string,
+    orderIds: string[],
+    at: Date,
+    tx?: any
+  ): Promise<OrderDTO[]> {
+    if (orderIds.length === 0) {
+      return [];
+    }
+
+    const run = async (client: any): Promise<OrderDTO[]> => {
+      const existingOrders = await client.order.findMany({
+        where: { tenantId, id: { in: orderIds } },
+        include: {
+          items: {
+            include: {
+              modifiers: true,
+            },
+          },
+        },
+      });
+
+      const updatedOrders: any[] = [];
+
+      for (const order of existingOrders) {
+        const fromStatus = order.status;
+        const updated = await client.order.update({
+          where: { id: order.id },
+          data: {
+            status: 'CANCELLED',
+            ...(order.kitchenStatus !== null ? { kitchenStatus: 'CANCELLED' } : {}),
+            ...(order.barStatus !== null ? { barStatus: 'CANCELLED' } : {}),
+            cancelReason: 'checkout',
+            cancelledAt: at,
+          },
+          include: {
+            items: {
+              include: {
+                modifiers: true,
+              },
+            },
+          },
+        });
+
+        await client.orderStatusEvent.create({
+          data: {
+            orderId: order.id,
+            fromStatus,
+            toStatus: 'CANCELLED',
+            reason: 'checkout',
+            occurredAt: at,
+          },
+        });
+
+        updatedOrders.push(updated);
+      }
+
+      return updatedOrders.map((r) => this.mapToDTO(r));
+    };
+
+    if (tx) {
+      return run(tx);
+    }
+    return this.prisma.$transaction(run);
+  }
+
+  async updateStatus(
+    tenantId: string,
+    id: string,
+    status: OrderStatus,
+    updatedAt: Date,
+    destMeta?: {
+      kitchenStatus?: OrderStatus;
+      barStatus?: OrderStatus;
+    }
+  ): Promise<OrderDTO> {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.order.findFirst({
+        where: { tenantId, id },
+      });
+      if (!existing) {
+        throw new Error(`Order ${id} not found`);
+      }
+      const fromStatus = existing.status;
+      const updated = await tx.order.update({
+        where: { id },
+        data: {
+          status: status as any,
+          ...(destMeta?.kitchenStatus ? { kitchenStatus: destMeta.kitchenStatus as any } : {}),
+          ...(destMeta?.barStatus ? { barStatus: destMeta.barStatus as any } : {}),
+          updatedAt,
+        },
+        include: {
+          items: {
+            include: {
+              modifiers: true,
+            },
+          },
+        },
+      });
+
+      await tx.orderStatusEvent.create({
+        data: {
+          orderId: id,
+          fromStatus,
+          toStatus: status,
+          occurredAt: updatedAt,
+        },
+      });
+
+      return this.mapToDTO(updated);
+    });
+  }
+
+  async updateDelay(tenantId: string, id: string, delayMinutes: number): Promise<OrderDTO> {
+    const existing = await this.prisma.order.findFirst({
+      where: { tenantId, id },
+    });
+    if (!existing) {
+      throw new Error(`Order ${id} not found`);
+    }
+
     const updated = await this.prisma.order.update({
       where: { id },
       data: {
-        status: 'CANCELLED' as any,
-        cancelledAt,
+        delayMinutes,
       },
       include: {
         items: {
@@ -195,28 +370,27 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
     return this.mapToDTO(updated);
   }
 
-  async updateStatus(
-    tenantId: string,
-    id: string,
-    status: OrderStatus,
-    updatedAt: Date
-  ): Promise<OrderDTO> {
-    const updated = await this.prisma.order.update({
-      where: { id },
-      data: {
-        status: status as any,
-        updatedAt,
-      },
-      include: {
-        items: {
-          include: {
-            modifiers: true,
-          },
-        },
-      },
+  async getOrderHistory(tenantId: string, orderId: string): Promise<OrderHistoryEventDTO[]> {
+    const order = await this.prisma.order.findFirst({
+      where: { tenantId, id: orderId },
+    });
+    if (!order) {
+      return [];
+    }
+
+    const records = await this.prisma.orderStatusEvent.findMany({
+      where: { orderId },
+      orderBy: { occurredAt: 'asc' },
     });
 
-    return this.mapToDTO(updated);
+    return records.map((r) => ({
+      id: r.id,
+      orderId: r.orderId,
+      fromStatus: r.fromStatus,
+      toStatus: r.toStatus,
+      occurredAt: r.occurredAt.toISOString(),
+      reason: r.reason ?? undefined,
+    }));
   }
 
   async claimReservationFence(
@@ -227,7 +401,6 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
     tx?: any
   ): Promise<ReservationFenceStatus> {
     const client = tx || this.prisma;
-    await this.ensureFenceTable();
 
     await client.$executeRawUnsafe(
       `INSERT INTO "cart_reservation_fences" ("operation_id", "tenant_id", "session_id", "order_id", "status")
@@ -261,7 +434,6 @@ export class PrismaOrderRepository implements OrderRepository, OrderReservationF
     tx?: any
   ): Promise<ReservationFenceStatus> {
     const client = tx || this.prisma;
-    await this.ensureFenceTable();
 
     const existing = await this.findById(tenantId, orderId, client);
     if (existing) {

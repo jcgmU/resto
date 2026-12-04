@@ -95,6 +95,9 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
     originalCatalogUrl = gatewayConfig.services.catalog;
     gatewayConfig.services.catalog = catalogUrl;
     gatewayConfig.jwtSecret = process.env.JWT_SECRET || 'super-secret-jwt-key-hardening-test';
+    if (process.env.INTERNAL_SHARED_SECRET) {
+      gatewayConfig.internalSharedSecret = process.env.INTERNAL_SHARED_SECRET;
+    }
     gatewayApp = createGatewayApp();
   });
 
@@ -129,6 +132,14 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
     }
   });
 
+  function postCatalogGraphql() {
+    const req = request(app).post('/graphql');
+    if (process.env.INTERNAL_SHARED_SECRET) {
+      req.set('x-internal-token', process.env.INTERNAL_SHARED_SECRET);
+    }
+    return req;
+  }
+
   describe('Real Database: Mutation authorization', () => {
     it('rejects guest attempting createCategory on real database with FORBIDDEN and does not write', async () => {
       const mutation = `
@@ -139,8 +150,7 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
           }
         }
       `;
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('x-tenant-id', TENANT_REAL)
         .set('x-user-role', 'guest')
         .send({ query: mutation });
@@ -164,8 +174,7 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
           }
         }
       `;
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('x-tenant-id', TENANT_REAL)
         .set('x-user-role', 'staff')
         .send({ query: mutation });
@@ -188,14 +197,32 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
           }
         }
       `;
-      const res = await request(app)
-        .post('/graphql')
-        .set('x-tenant-id', TENANT_REAL)
-        .set('x-user-role', 'ADMIN')
-        .send({ query: mutation });
+      const prevSecret = process.env.INTERNAL_SHARED_SECRET;
+      if (prevSecret) {
+        const resBlocked = await request(app)
+          .post('/graphql')
+          .set('x-tenant-id', TENANT_REAL)
+          .set('x-user-role', 'ADMIN')
+          .send({ query: mutation });
+        expect(resBlocked.status).toBe(401);
+        expect(resBlocked.body.error?.code).toBe('UNAUTHORIZED');
+      }
 
-      expect(res.body.errors).toBeDefined();
-      expect(res.body.errors[0].extensions?.code).toBe('FORBIDDEN');
+      delete process.env.INTERNAL_SHARED_SECRET;
+      try {
+        const res = await request(app)
+          .post('/graphql')
+          .set('x-tenant-id', TENANT_REAL)
+          .set('x-user-role', 'ADMIN')
+          .send({ query: mutation });
+
+        expect(res.body.errors).toBeDefined();
+        expect(res.body.errors[0].extensions?.code).toBe('FORBIDDEN');
+      } finally {
+        if (prevSecret !== undefined) {
+          process.env.INTERNAL_SHARED_SECRET = prevSecret;
+        }
+      }
 
       const inDb = await prisma.category.findFirst({
         where: { tenantId: TENANT_REAL, name: 'Direct Raw Header Cat' },
@@ -216,8 +243,7 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
           }
         }
       `;
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('Authorization', `Bearer ${expiredToken}`)
         .send({ query: mutation });
 
@@ -243,8 +269,7 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
           }
         }
       `;
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('Authorization', `Bearer ${invalidToken}`)
         .send({ query: mutation });
 
@@ -270,8 +295,7 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
           }
         }
       `;
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ query: mutation });
 
@@ -356,8 +380,7 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
         }
       `;
 
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('x-tenant-id', TENANT_REAL)
         .set('x-role', 'ADMIN')
         .send({ query: mutation });
@@ -396,8 +419,7 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
           }
         }
       `;
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('x-tenant-id', TENANT_REAL)
         .set('x-user-role', 'guest')
         .send({ query });
@@ -433,8 +455,7 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
           }
         }
       `;
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('x-tenant-id', TENANT_REAL)
         .set('x-user-role', 'guest')
         .send({ query });
@@ -455,8 +476,7 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
           }
         }
       `;
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('x-tenant-id', TENANT_REAL)
         .set('x-user-role', 'guest')
         .send({ query });
@@ -474,8 +494,7 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
           }
         }
       `;
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('x-tenant-id', TENANT_REAL)
         .set('x-user-role', 'guest')
         .send({ query });
@@ -493,8 +512,7 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
           }
         }
       `;
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('x-tenant-id', TENANT_REAL)
         .set('x-user-role', 'guest')
         .send({ query });
@@ -523,8 +541,7 @@ describe('Catalog Real Authorization & Query Limitation (U2)', () => {
           }
         }
       `;
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('x-tenant-id', TENANT_REAL)
         .send({ query, variables: { id: seededProductId } });
 

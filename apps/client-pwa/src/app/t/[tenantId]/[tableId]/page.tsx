@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { PwaApiClient } from '../../../../lib/api';
+import { PwaApiClient, mapPwaErrorMessage } from '../../../../lib/api';
 import { BentoCard, Skeleton } from '@packages/ui-components';
 
 export interface TableLandingPageProps {
@@ -41,7 +41,7 @@ export default function TableLandingPage({ params, searchParams }: TableLandingP
         }
       } catch (err: any) {
         if (isMounted) {
-          setError(err.message || 'Error al conectar con la mesa');
+          setError(mapPwaErrorMessage(err, 'Error al conectar con la mesa'));
         }
       }
     }
@@ -62,15 +62,15 @@ export default function TableLandingPage({ params, searchParams }: TableLandingP
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: 'var(--bento-hueso)',
+          backgroundColor: 'var(--bento-page-bg-pwa)',
           fontFamily: 'var(--bento-font-body)',
         } as React.CSSProperties}
       >
         <div style={{ width: '100%', maxWidth: '400px' }}>
           <BentoCard
             style={{
-              backgroundColor: 'var(--bento-papel)',
-              '--bento-card-bg': 'var(--bento-papel)',
+              backgroundColor: 'var(--bento-card-bg-solid)',
+              '--bento-card-bg': 'var(--bento-card-bg-solid)',
               border: '1px solid var(--bento-destructive)',
               borderRadius: 'var(--bento-card-radius)',
               padding: '24px',
@@ -91,7 +91,7 @@ export default function TableLandingPage({ params, searchParams }: TableLandingP
                   width: '48px',
                   height: '48px',
                   borderRadius: '50%',
-                  backgroundColor: 'var(--bento-hueso)',
+                  backgroundColor: 'var(--bento-page-bg-pwa)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -163,15 +163,15 @@ export default function TableLandingPage({ params, searchParams }: TableLandingP
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'var(--bento-hueso)',
+        backgroundColor: 'var(--bento-page-bg-pwa)',
         fontFamily: 'var(--bento-font-body)',
       } as React.CSSProperties}
     >
       <div style={{ width: '100%', maxWidth: '400px' }}>
         <BentoCard
           style={{
-            backgroundColor: 'var(--bento-papel)',
-            '--bento-card-bg': 'var(--bento-papel)',
+            backgroundColor: 'var(--bento-card-bg-solid)',
+            '--bento-card-bg': 'var(--bento-card-bg-solid)',
             border: '1px solid var(--bento-border)',
             borderRadius: 'var(--bento-card-radius)',
             padding: '32px 24px',
@@ -194,7 +194,7 @@ export default function TableLandingPage({ params, searchParams }: TableLandingP
                 fontSize: '18px',
                 fontFamily: 'var(--bento-font-heading)',
                 fontWeight: 700,
-                color: 'var(--bento-tinta)',
+                color: 'var(--bento-text-strong)',
               }}
             >
               Conectando con tu mesa...

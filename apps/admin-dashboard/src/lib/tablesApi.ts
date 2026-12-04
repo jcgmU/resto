@@ -1,20 +1,37 @@
+import type { TableLifecycle } from '@packages/shared-types';
 import { ApiClient } from './api';
-import { getUserRole, UserRole } from './auth';
+import { getUserRole, type UserRole } from './auth';
 import type { TableItem } from '../components/mesas/types';
 
+export type WritableTableStatus = 'AVAILABLE' | 'DISABLED' | 'active' | 'inactive';
+
 export type CreateTablesBatchInput =
-  | { prefix: string; count: number; start?: number }
-  | { labels: string[] };
+  | {
+      prefix: string;
+      count: number;
+      start?: number;
+      zoneId: string;
+      capacity?: number;
+      status?: WritableTableStatus;
+    }
+  | {
+      labels: string[];
+      zoneId: string;
+      capacity?: number;
+      status?: WritableTableStatus;
+    };
 
 export interface TableUpdatePatch {
   tableId: string;
   label?: string;
-  status?: 'active' | 'inactive';
+  status?: WritableTableStatus;
+  zoneId?: string;
+  capacity?: number;
 }
 
 export interface DeleteBatchFailedItem {
   tableId: string;
-  code: 'TABLE_HAS_ACTIVE_SESSION' | 'TABLE_NOT_FOUND';
+  code: 'TABLE_HAS_ACTIVE_SESSION' | 'TABLE_HAS_ACTIVE_RESERVATION' | 'TABLE_NOT_FOUND';
 }
 
 export interface DeleteTablesBatchResult {
@@ -28,10 +45,35 @@ export interface NormalizedTableApiError extends Error {
   details?: any;
 }
 
-function normalizeTableItem(t: any): TableItem {
+export function deriveTableLifecycle(
+  rawStatus: unknown,
+  rawLifecycle?: unknown
+): TableLifecycle {
+  const candidate =
+    typeof rawLifecycle === 'string' && rawLifecycle.trim() !== ''
+      ? rawLifecycle
+      : rawStatus;
+  const upper = typeof candidate === 'string' ? candidate.trim().toUpperCase() : '';
+  if (upper === 'DELETED') return 'deleted';
+  if (upper === 'INACTIVE' || upper === 'DISABLED') return 'inactive';
+  return 'active';
+}
+
+export function isTableDisabled(
+  table: Pick<TableItem, 'status' | 'lifecycle'>
+): boolean {
+  if (table.lifecycle === 'inactive') return true;
+  const upper = typeof table.status === 'string' ? table.status.trim().toUpperCase() : '';
+  return upper === 'DISABLED' || upper === 'INACTIVE';
+}
+
+export function normalizeTableItem(t: any): TableItem {
+  const lifecycle = deriveTableLifecycle(t?.status, t?.lifecycle);
   return {
     ...t,
     tableId: t.tableId || t.id,
+    lifecycle,
+    ...(t?.capacity !== undefined ? { capacity: t.capacity } : {}),
   };
 }
 
@@ -101,7 +143,12 @@ export async function updateTablesBatch(
 
 export async function updateTable(
   tableId: string,
-  patch: { label?: string; status?: 'active' | 'inactive' }
+  patch: {
+    label?: string;
+    status?: WritableTableStatus;
+    zoneId?: string;
+    capacity?: number;
+  }
 ): Promise<TableItem> {
   try {
     const res = await ApiClient.request(`/v1/tables/${encodeURIComponent(tableId)}`, {
@@ -140,13 +187,7 @@ export function isMutationAllowed(
 ): boolean {
   if (typeof role === 'string' && role.trim() !== '') {
     const normalized = role.trim().toUpperCase();
-    if (normalized === 'ADMIN' || normalized === 'MANAGER') {
-      return true;
-    }
-    if (normalized === 'STAFF') {
-      return false;
-    }
-    return false;
+    return normalized === 'ADMIN' || normalized === 'MANAGER';
   }
 
   if (typeof token === 'string' && /mock-(admin|manager)/i.test(token)) {

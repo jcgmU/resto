@@ -1,12 +1,34 @@
 export type TenantStatus = 'ACTIVE' | 'SUSPENDED';
-export type UserRole = 'ADMIN' | 'MANAGER' | 'STAFF' | 'CUSTOMER';
+export type UserRole = 'ADMIN' | 'MANAGER' | 'STAFF' | 'CUSTOMER' | 'WAITER' | 'MONITOR' | 'CASHIER';
 export type UserStatus = 'ACTIVE' | 'INVITED' | 'SUSPENDED' | 'DISABLED';
+
+export type OperatingMode = 'hybrid' | 'waiter_only';
+export type InvoiceMode = 'simple' | 'dian';
+export type MonitorKind = 'kitchen' | 'bar';
+
+export interface PublicTenantSettingsDTO {
+  operatingMode: OperatingMode;
+}
+
+export interface TenantSettingsDTO extends PublicTenantSettingsDTO {
+  estimatedPrepMinutes: number;
+  invoiceMode?: InvoiceMode;
+}
+
+export interface UpdateTenantSettingsRequest {
+  operatingMode?: OperatingMode;
+  estimatedPrepMinutes?: number;
+  invoiceMode?: InvoiceMode;
+}
 
 export interface TenantDTO {
   id: string;
   name: string;
   slug: string;
   status: TenantStatus;
+  operatingMode?: OperatingMode;
+  estimatedPrepMinutes?: number;
+  invoiceMode?: InvoiceMode;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -18,6 +40,7 @@ export interface UserDTO {
   displayName: string;
   role: UserRole;
   status: UserStatus;
+  monitorKind?: MonitorKind | string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -33,6 +56,7 @@ export interface AccessTokenClaims {
   tenantId: string;
   role: UserRole | string;
   email: string;
+  displayName?: string;
   iat?: number;
   exp?: number;
 }

@@ -112,6 +112,98 @@ describe('ManageTeam Unit Tests', () => {
         })
       ).rejects.toThrow(expect.objectContaining({ code: 'NOT_FOUND' } as Partial<DomainError>));
     });
+
+    it('expande actualización de rol a WAITER y CASHIER y limpia monitorKind', async () => {
+      const waiter = await useCase.updateUser({
+        tenantId: 'tenant-1',
+        currentUserId: 'admin-1',
+        targetUserId: 'staff-1',
+        role: 'WAITER',
+      });
+      expect(waiter.role).toBe('WAITER');
+      expect(waiter.monitorKind).toBeNull();
+
+      const cashier = await useCase.updateUser({
+        tenantId: 'tenant-1',
+        currentUserId: 'admin-1',
+        targetUserId: 'staff-1',
+        role: 'CASHIER',
+      });
+      expect(cashier.role).toBe('CASHIER');
+      expect(cashier.monitorKind).toBeNull();
+    });
+
+    it('permite rol MONITOR con monitorKind (kitchen/bar) y rechaza MONITOR sin monitorKind', async () => {
+      await expect(
+        useCase.updateUser({
+          tenantId: 'tenant-1',
+          currentUserId: 'admin-1',
+          targetUserId: 'staff-1',
+          role: 'MONITOR',
+        })
+      ).rejects.toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' } as Partial<DomainError>));
+
+      await expect(
+        useCase.updateUser({
+          tenantId: 'tenant-1',
+          currentUserId: 'admin-1',
+          targetUserId: 'staff-1',
+          role: 'MONITOR',
+          monitorKind: 'invalid',
+        })
+      ).rejects.toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' } as Partial<DomainError>));
+
+      const monitor = await useCase.updateUser({
+        tenantId: 'tenant-1',
+        currentUserId: 'admin-1',
+        targetUserId: 'staff-1',
+        role: 'MONITOR',
+        monitorKind: 'kitchen',
+      });
+      expect(monitor.role).toBe('MONITOR');
+      expect(monitor.monitorKind).toBe('kitchen');
+
+      // Actualizar solo displayName conserva MONITOR y monitorKind
+      const renamed = await useCase.updateUser({
+        tenantId: 'tenant-1',
+        currentUserId: 'admin-1',
+        targetUserId: 'staff-1',
+        displayName: 'Pantalla Cocina 1',
+      });
+      expect(renamed.role).toBe('MONITOR');
+      expect(renamed.monitorKind).toBe('kitchen');
+      expect(renamed.displayName).toBe('Pantalla Cocina 1');
+
+      // Cambiar de MONITOR a WAITER limpia monitorKind
+      const demoted = await useCase.updateUser({
+        tenantId: 'tenant-1',
+        currentUserId: 'admin-1',
+        targetUserId: 'staff-1',
+        role: 'WAITER',
+      });
+      expect(demoted.role).toBe('WAITER');
+      expect(demoted.monitorKind).toBeNull();
+    });
+
+    it('rechaza rol destino ADMIN o CUSTOMER con VALIDATION_ERROR', async () => {
+      await expect(
+        useCase.updateUser({
+          tenantId: 'tenant-1',
+          currentUserId: 'admin-1',
+          targetUserId: 'staff-1',
+          role: 'ADMIN',
+        })
+      ).rejects.toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' } as Partial<DomainError>));
+
+      await expect(
+        useCase.updateUser({
+          tenantId: 'tenant-1',
+          currentUserId: 'admin-1',
+          targetUserId: 'staff-1',
+          role: 'CUSTOMER',
+        })
+      ).rejects.toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' } as Partial<DomainError>));
+    });
   });
 
   describe('setStatus', () => {

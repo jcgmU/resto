@@ -2,11 +2,11 @@ import { randomUUID } from 'crypto';
 import {
   CancelOrderUseCase,
   CatalogValidationPort,
-  CartDTO,
   CartItemDTO,
   CartRepository,
   ConfirmOrderUseCase,
   EventPublisher,
+  GetOrderHistoryUseCase,
   GetOrderUseCase,
   ListSessionOrdersUseCase,
   ListTenantOrdersUseCase,
@@ -14,7 +14,9 @@ import {
   OrderRepository,
   OrderStatus,
   PaymentRepository,
-  UpdateOrderStatusUseCase,
+  SessionServicePort,
+  UpdateOrderDelayUseCase,
+  IdentitySettingsPort,
 } from '@packages/shared-types';
 import {
   CartBusyError,
@@ -22,11 +24,15 @@ import {
   ForbiddenError,
   OrderNotFoundError,
   InvalidStatusTransitionError,
+  SessionNotOrderableError,
+  ValidationError,
+  OrderAlreadyTerminalError,
   SessionNotActiveError,
 } from '../domain/errors';
 import { canTransition } from '../domain/orderStatusMachine';
 import { validateAndPriceCart } from '../domain/pricing';
 import { assertSessionActive, OrderingSessionPort } from '../domain/sessionValidation';
+import { deriveEffectiveTableId } from './sessionGuard';
 import { TransactionCoordinator } from './ports/TransactionCoordinator';
 import { config } from '../config';
 import {
@@ -42,8 +48,9 @@ export class OrderUseCases {
     private readonly catalogValidation: CatalogValidationPort,
     private readonly eventPublisher?: EventPublisher,
     private readonly paymentRepo?: PaymentRepository,
-    private readonly sessionService?: OrderingSessionPort,
-    private readonly txCoordinator?: TransactionCoordinator
+    private readonly sessionService?: OrderingSessionPort | SessionServicePort,
+    private readonly txCoordinator?: TransactionCoordinator,
+    private readonly identitySettings?: IdentitySettingsPort
   ) {}
 
   updateOrderStatus = {
@@ -51,10 +58,14 @@ export class OrderUseCases {
       tenantId: string;
       orderId: string;
       status: OrderStatus;
+      destination?: 'kitchen' | 'bar';
       requesterRole?: string;
     }): Promise<OrderDTO> => {
-      if (input.status === 'CANCELLED' && input.requesterRole && input.requesterRole.toLowerCase() === 'staff') {
-        throw new ForbiddenError('Solo personal administrativo puede cancelar órdenes');
+      if (input.status === 'CANCELLED' && input.requesterRole) {
+        const normalizedRole = input.requesterRole.trim().toLowerCase();
+        if (normalizedRole !== 'admin' && normalizedRole !== 'manager') {
+          throw new ForbiddenError('Solo manager o admin pueden cancelar órdenes');
+        }
       }
 
       const order = await this.orderRepo.findById(input.tenantId, input.orderId);
@@ -62,8 +73,54 @@ export class OrderUseCases {
         throw new OrderNotFoundError();
       }
 
-      if (!canTransition(order.status, input.status)) {
-        throw new InvalidStatusTransitionError();
+      const hasKitchen = order.items.some((i) => (i.destination || 'kitchen') === 'kitchen');
+      const hasBar = order.items.some((i) => i.destination === 'bar');
+
+      let targetKitchenStatus = order.kitchenStatus || (hasKitchen ? order.status : undefined);
+      let targetBarStatus = order.barStatus || (hasBar ? order.status : undefined);
+
+      if (input.destination === 'kitchen') {
+        const currentDestStatus = targetKitchenStatus || 'PLACED';
+        if (!canTransition(currentDestStatus, input.status)) {
+          throw new InvalidStatusTransitionError();
+        }
+        targetKitchenStatus = input.status;
+      } else if (input.destination === 'bar') {
+        const currentDestStatus = targetBarStatus || 'PLACED';
+        if (!canTransition(currentDestStatus, input.status)) {
+          throw new InvalidStatusTransitionError();
+        }
+        targetBarStatus = input.status;
+      } else {
+        if (!canTransition(order.status, input.status)) {
+          throw new InvalidStatusTransitionError();
+        }
+        if (hasKitchen) targetKitchenStatus = input.status;
+        if (hasBar) targetBarStatus = input.status;
+      }
+
+      const STATUS_RANK: Record<string, number> = {
+        PLACED: 1,
+        IN_KITCHEN: 2,
+        READY: 3,
+        DELIVERED: 4,
+        CANCELLED: 99,
+      };
+
+      let computedGlobalStatus: OrderStatus = input.status;
+      if (input.status === 'CANCELLED') {
+        computedGlobalStatus = 'CANCELLED';
+      } else {
+        const activeStatuses: OrderStatus[] = [];
+        if (hasKitchen && targetKitchenStatus) activeStatuses.push(targetKitchenStatus);
+        if (hasBar && targetBarStatus) activeStatuses.push(targetBarStatus);
+
+        if (activeStatuses.length > 0) {
+          activeStatuses.sort((a, b) => (STATUS_RANK[a] ?? 0) - (STATUS_RANK[b] ?? 0));
+          computedGlobalStatus = activeStatuses[0];
+        } else {
+          computedGlobalStatus = input.status;
+        }
       }
 
       let updated: OrderDTO;
@@ -73,8 +130,12 @@ export class OrderUseCases {
         updated = await this.orderRepo.updateStatus(
           input.tenantId,
           input.orderId,
-          input.status,
-          new Date()
+          computedGlobalStatus,
+          new Date(),
+          {
+            kitchenStatus: targetKitchenStatus,
+            barStatus: targetBarStatus,
+          }
         );
       }
 
@@ -83,8 +144,9 @@ export class OrderUseCases {
           type: 'order.status-changed',
           order: updated,
           previousStatus: order.status,
+          destination: input.destination,
           occurredAt: new Date().toISOString(),
-        });
+        } as any);
       }
 
       return updated;
@@ -93,13 +155,31 @@ export class OrderUseCases {
 
   confirmOrder: ConfirmOrderUseCase = {
     execute: async (input) => {
-      // 1. Validar sesión activa y pertenencia tenant/table
-      await assertSessionActive(input.tenantId, input.sessionId, {
+      if (input.notes !== undefined && input.notes !== null) {
+        if (typeof input.notes !== 'string' || input.notes.length > 280) {
+          throw new ValidationError('Las notas generales no pueden superar 280 caracteres');
+        }
+      }
+
+      // 1. Validar sesión activa, pertenencia tenant/table y pago previo
+      const session = await assertSessionActive(input.tenantId, input.sessionId, {
         tableId: input.tableId,
         paymentRepo: this.paymentRepo,
-        sessionService: this.sessionService,
+        sessionService: this.sessionService as OrderingSessionPort,
         strictTransport: true,
       });
+
+      const effectiveTableId = deriveEffectiveTableId(session?.tableId, input.tableId);
+
+      const isStaff = ['ADMIN', 'MANAGER', 'STAFF', 'WAITER'].includes(
+        (input.userRole || '').trim().toUpperCase()
+      );
+      if (this.identitySettings && !isStaff) {
+        const mode = await this.identitySettings.getOperatingMode(input.tenantId);
+        if (mode === 'waiter_only') {
+          throw new SessionNotOrderableError('El autoservicio por QR está inactivo en modo solo meseros');
+        }
+      }
 
       // 2. Comprobar y recuperar reserva huérfana si existe y no está en vuelo
       const reservationRepo = this.cartRepo as any;
@@ -278,18 +358,47 @@ export class OrderUseCases {
 
         const priced = validateAndPriceCart(reservedItems, validatedProducts);
 
+        let effectiveEstimatedMinutes = 18;
+        if (this.identitySettings) {
+          try {
+            const tenantMinutes = await this.identitySettings.getEstimatedPrepMinutes(input.tenantId);
+            if (typeof tenantMinutes === 'number' && !isNaN(tenantMinutes)) {
+              effectiveEstimatedMinutes = Math.min(120, Math.max(5, tenantMinutes));
+            }
+          } catch {
+            effectiveEstimatedMinutes = 18;
+          }
+        }
+
+        if (isStaff && input.estimatedMinutes !== undefined && input.estimatedMinutes !== null) {
+          effectiveEstimatedMinutes = Math.min(120, Math.max(5, input.estimatedMinutes));
+        }
+
         if (leaseLost) {
           throw new CartBusyError(input.sessionId);
         }
+
+        const hasKitchen = priced.items.some((i) => (i.destination || 'kitchen') === 'kitchen');
+        const hasBar = priced.items.some((i) => i.destination === 'bar');
 
         const order: OrderDTO = {
           id: orderId,
           tenantId: input.tenantId,
           sessionId: input.sessionId,
-          tableId: input.tableId,
+          tableId: effectiveTableId,
           status: 'PLACED',
+          kitchenStatus: hasKitchen ? 'PLACED' : undefined,
+          barStatus: hasBar ? 'PLACED' : undefined,
+          destinationStatus: {
+            ...(hasKitchen ? { kitchen: 'PLACED' } : {}),
+            ...(hasBar ? { bar: 'PLACED' } : {}),
+          },
           total: priced.total,
           items: priced.items,
+          notes: input.notes && input.notes.trim() !== '' ? input.notes.trim() : undefined,
+          estimatedMinutes: effectiveEstimatedMinutes,
+          delayMinutes: 0,
+          overdue: false,
           createdAt: new Date().toISOString(),
         };
 
@@ -401,11 +510,80 @@ export class OrderUseCases {
         throw new OrderNotFoundError();
       }
 
-      if (input.requester.role === 'guest' && order.sessionId !== input.requester.sessionId) {
+      const normalizedRole = (input.requester.role || '').trim().toLowerCase();
+      if (
+        (normalizedRole === 'guest' || normalizedRole === 'customer' || normalizedRole === '') &&
+        order.sessionId !== input.requester.sessionId
+      ) {
         throw new ForbiddenError('No puedes ver órdenes de otra mesa');
       }
 
       return order;
+    },
+  };
+
+  getOrderHistory: GetOrderHistoryUseCase = {
+    execute: async (input) => {
+      const order = await this.orderRepo.findById(input.tenantId, input.orderId);
+      if (!order) {
+        throw new OrderNotFoundError();
+      }
+
+      const role = input.requester.role?.toLowerCase();
+      const isStaff = role && ['staff', 'manager', 'admin', 'monitor', 'waiter'].includes(role);
+      if (!isStaff && order.sessionId !== input.requester.sessionId) {
+        throw new ForbiddenError('No puedes ver el historial de órdenes de otra mesa');
+      }
+
+      if (!this.orderRepo.getOrderHistory) {
+        return [];
+      }
+
+      return this.orderRepo.getOrderHistory(input.tenantId, input.orderId);
+    },
+  };
+
+  updateOrderDelay: UpdateOrderDelayUseCase = {
+    execute: async (input) => {
+      if (
+        input.delayMinutes === undefined ||
+        typeof input.delayMinutes !== 'number' ||
+        !Number.isInteger(input.delayMinutes) ||
+        input.delayMinutes < 1 ||
+        input.delayMinutes > 120
+      ) {
+        throw new ValidationError('delayMinutes debe ser un número entero entre 1 y 120');
+      }
+
+      const order = await this.orderRepo.findById(input.tenantId, input.orderId);
+      if (!order) {
+        throw new OrderNotFoundError();
+      }
+
+      if (order.status === 'DELIVERED' || order.status === 'CANCELLED') {
+        throw new OrderAlreadyTerminalError('No se puede asignar demora a una orden en estado terminal');
+      }
+
+      if (!this.orderRepo.updateDelay) {
+        throw new Error('updateDelay no implementado');
+      }
+
+      const updated = await this.orderRepo.updateDelay(
+        input.tenantId,
+        input.orderId,
+        input.delayMinutes
+      );
+
+      if (this.eventPublisher) {
+        await this.eventPublisher.publishOrderEvent(input.tenantId, {
+          type: 'order.delay-updated',
+          order: updated,
+          delayMinutes: input.delayMinutes,
+          occurredAt: new Date().toISOString(),
+        } as any);
+      }
+
+      return updated;
     },
   };
 
