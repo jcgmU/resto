@@ -91,7 +91,6 @@ export class InMemoryCartRepository implements CartRepository, CartReservationPo
   async addItemAtomic(
     tenantId: string,
     sessionId: string,
-    _canonicalKey: string,
     item: CartItemDTO,
     inputQuantity: number,
     maxQuantity: number,
@@ -102,10 +101,16 @@ export class InMemoryCartRepository implements CartRepository, CartReservationPo
 
     const existing = items.find((line) =>
       canMergeCartLines(
-        line.productId,
-        line.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId })),
-        item.productId,
-        item.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId }))
+        {
+          productId: line.productId,
+          modifiers: line.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId })),
+          notes: line.notes,
+        },
+        {
+          productId: item.productId,
+          modifiers: item.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId })),
+          notes: item.notes,
+        }
       )
     );
 
@@ -117,9 +122,6 @@ export class InMemoryCartRepository implements CartRepository, CartReservationPo
         );
       }
       existing.quantity = newQty;
-      if (item.notes) {
-        existing.notes = item.notes;
-      }
       const deltasCents = (existing.modifiers || []).reduce(
         (sum, m) => sum + Math.round((m.priceDelta || 0) * 100),
         0
@@ -268,10 +270,16 @@ export class InMemoryCartRepository implements CartRepository, CartReservationPo
         (l) =>
           l.cartItemId === rItem.cartItemId ||
           canMergeCartLines(
-            l.productId,
-            l.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId })),
-            rItem.productId,
-            rItem.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId }))
+            {
+              productId: l.productId,
+              modifiers: l.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId })),
+              notes: l.notes,
+            },
+            {
+              productId: rItem.productId,
+              modifiers: rItem.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId })),
+              notes: rItem.notes,
+            }
           )
       );
       if (match) {
@@ -288,10 +296,16 @@ export class InMemoryCartRepository implements CartRepository, CartReservationPo
         (l) =>
           l.cartItemId === rItem.cartItemId ||
           canMergeCartLines(
-            l.productId,
-            l.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId })),
-            rItem.productId,
-            rItem.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId }))
+            {
+              productId: l.productId,
+              modifiers: l.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId })),
+              notes: l.notes,
+            },
+            {
+              productId: rItem.productId,
+              modifiers: rItem.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId })),
+              notes: rItem.notes,
+            }
           )
       );
       if (match) {

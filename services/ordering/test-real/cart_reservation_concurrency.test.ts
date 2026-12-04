@@ -1141,7 +1141,6 @@ describe('Ordering Real - Cart Reservation & Concurrency (U9)', () => {
     await cartRepo2.addItemAtomic(
       tenantId,
       sessionId,
-      'prod-multi-11-B::',
       {
         cartItemId: 'ci-multi-11-b',
         productId: 'prod-multi-11-B',

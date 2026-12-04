@@ -3,7 +3,18 @@ export interface ModifierRef {
   optionId: string;
 }
 
-export function canonicalModifierKey(modifiers: ModifierRef[]): string {
+export interface MergeableCartLine {
+  productId: string;
+  modifiers: ModifierRef[];
+  notes?: string | null;
+}
+
+export function normalizeNotes(notes?: string | null): string {
+  if (typeof notes !== 'string') return '';
+  return notes.trim();
+}
+
+function canonicalModifierKey(modifiers: ModifierRef[]): string {
   if (!modifiers || modifiers.length === 0) return '';
   return [...modifiers]
     .sort((a, b) => {
@@ -15,12 +26,8 @@ export function canonicalModifierKey(modifiers: ModifierRef[]): string {
     .join('|');
 }
 
-export function canMergeCartLines(
-  productIdA: string,
-  modifiersA: ModifierRef[],
-  productIdB: string,
-  modifiersB: ModifierRef[]
-): boolean {
-  if (productIdA !== productIdB) return false;
-  return canonicalModifierKey(modifiersA) === canonicalModifierKey(modifiersB);
+export function canMergeCartLines(a: MergeableCartLine, b: MergeableCartLine): boolean {
+  if (a.productId !== b.productId) return false;
+  if (canonicalModifierKey(a.modifiers) !== canonicalModifierKey(b.modifiers)) return false;
+  return normalizeNotes(a.notes) === normalizeNotes(b.notes);
 }

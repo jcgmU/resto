@@ -13,7 +13,7 @@ import {
   IdentitySettingsPort,
   ValidatedProduct,
 } from '@packages/shared-types';
-import { canMergeCartLines, canonicalModifierKey } from '../domain/merge';
+import { canMergeCartLines, normalizeNotes } from '../domain/merge';
 import {
   CartBusyError,
   ProductUnavailableError,
@@ -133,6 +133,12 @@ export class CartUseCases {
     execute: async (input) => {
       validateQuantity(input.quantity);
 
+      if (input.notes !== undefined && input.notes !== null && typeof input.notes !== 'string') {
+        throw new ValidationError('Las notas del ítem deben ser una cadena de texto');
+      }
+      const normalizedNote = normalizeNotes(input.notes);
+      const effectiveNotes = normalizedNote !== '' ? normalizedNote : undefined;
+
       // Chequeo previo con session service fuera del transaction lock para no bloquear conexiones
       if (this.sessionService) {
         await assertSessionActive(input.tenantId, input.sessionId, {
@@ -247,7 +253,7 @@ export class CartUseCases {
         unitPrice,
         modifiers,
         quantity: input.quantity,
-        notes: input.notes,
+        notes: effectiveNotes,
         destination: resolvedDestination,
         addedBy: input.addedBy,
         addedAt: new Date().toISOString(),
@@ -268,11 +274,9 @@ export class CartUseCases {
         }
 
         if ('addItemAtomic' in this.cartRepo && typeof (this.cartRepo as any).addItemAtomic === 'function') {
-          const canonicalKey = `${input.productId}::${canonicalModifierKey(input.modifiers)}`;
           const res = await (this.cartRepo as any).addItemAtomic(
             input.tenantId,
             input.sessionId,
-            canonicalKey,
             newItem,
             input.quantity,
             MAX_ITEM_QUANTITY,
@@ -290,10 +294,16 @@ export class CartUseCases {
 
         const existingItem = (currentCart.items || []).find((line) =>
           canMergeCartLines(
-            line.productId,
-            line.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId })),
-            input.productId,
-            input.modifiers
+            {
+              productId: line.productId,
+              modifiers: line.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId })),
+              notes: line.notes,
+            },
+            {
+              productId: input.productId,
+              modifiers: input.modifiers,
+              notes: effectiveNotes,
+            }
           )
         );
 
