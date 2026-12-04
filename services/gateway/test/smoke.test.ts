@@ -9,7 +9,11 @@ describe('C. Smoke de infraestructura (Tests 28-30)', () => {
     const output = execSync('docker compose config', {
       cwd: rootDir,
       encoding: 'utf8',
-      env: process.env,
+      env: {
+        ...process.env,
+        INTERNAL_SHARED_SECRET:
+          process.env.INTERNAL_SHARED_SECRET || 'test-internal-shared-secret-only-for-compose',
+      },
     });
     expect(output).toBeDefined();
 

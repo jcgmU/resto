@@ -17,7 +17,7 @@ pnpm demo
 El script de orquestación (`scripts/start-demo.mjs`):
 1. **Comprueba los prerrequisitos:** Verifica que Docker y Docker Compose estén instalados y que el daemon de Docker Desktop esté activo.
 2. **Detecta y prioriza la IP de red local (`LAN_IP`):** Inspecciona automáticamente todas las interfaces de red del host, excluye adaptadores virtuales o VPN (Tailscale, VirtualBox, VMware, Hyper-V, WSL, Docker, etc.) y rangos no alcanzables en la red física (como CGNAT `100.64.0.0/10`, link-local `169.254.0.0/16`, loopback `127.0.0.0/8` o `192.168.56.x` de VirtualBox). Selecciona la IPv4 más adecuada priorizando subredes locales estándar (`192.168.0.0/16` > `10.0.0.0/8` > `172.16.0.0/12` > otras) e imprime todas las candidatas detectadas tanto en el log de inicio (Paso 2) como en el banner final.
-3. **Asegura `JWT_SECRET` en el archivo `.env` raíz:** Verifica si `JWT_SECRET` existe y tiene valor en `.env`; si falta o está vacío, genera automáticamente un secreto criptográfico aleatorio y lo escribe en `.env` (sin sobrescribir uno ya configurado).
+3. **Asegura `JWT_SECRET` e `INTERNAL_SHARED_SECRET` en el archivo `.env` raíz:** Verifica si `JWT_SECRET` e `INTERNAL_SHARED_SECRET` existen y tienen valor en `.env`; si alguno falta o está vacío, genera automáticamente un secreto criptográfico aleatorio distinto para cada uno y lo escribe en `.env` (sin sobrescribir valores ya configurados).
 4. **Inicia el backend en Docker:** Levanta los contenedores mediante `docker compose --profile services up -d` inyectando automáticamente:
    - `CORS_ORIGINS`: Permite `localhost:3000`, `localhost:3001` y `http://<LAN_IP>:3000`, `http://<LAN_IP>:3001`.
    - `PWA_BASE_URL`: Configurada como `http://<LAN_IP>:3001` para que los códigos QR apunten a la IP alcanzable desde móviles.
@@ -44,12 +44,12 @@ Si el host dispone de múltiples interfaces de red activas (por ejemplo, Wi-Fi y
 
 Cuando `LAN_IP` está definida, `start-demo.mjs` utiliza dicha dirección con prioridad absoluta para el cálculo de CORS en el Gateway, las URLs de los códigos QR y las variables en `.env.local` de las aplicaciones frontend.
 
-### Vía manual con `docker compose` y arranque local de servicios (`JWT_SECRET` obligatorio)
+### Vía manual con `docker compose` y arranque local de servicios (`JWT_SECRET` e `INTERNAL_SHARED_SECRET` obligatorios)
 
-A diferencia de `pnpm demo` (que genera automáticamente `JWT_SECRET` en `.env` si falta o está vacío), `JWT_SECRET` **no tiene valor por defecto** y es obligatorio en las demás vías de arranque:
+A diferencia de `pnpm demo` (que genera automáticamente `JWT_SECRET` e `INTERNAL_SHARED_SECRET` en `.env` si faltan o están vacíos, sin sobrescribir valores existentes), ambos secretos **no tienen valor por defecto** y son obligatorios en las demás vías de arranque. Además, `INTERNAL_SHARED_SECRET` debe ser **distinto de `JWT_SECRET`** y tener **el mismo valor** en los 5 servicios (`gateway`, `identity`, `catalog`, `session`, `ordering`):
 
-- **Vía manual con Docker Compose:** antes de ejecutar `docker compose --profile services up -d --build`, define `JWT_SECRET` en el archivo `.env` de la raíz del repositorio (por ejemplo, `echo "JWT_SECRET=$(openssl rand -hex 48)" >> .env`) o expórtalo como variable de entorno en tu terminal.
-- **Arranque local de microservicios sin Docker (`pnpm --filter <servicio> dev`):** cada servicio exige tener `JWT_SECRET` definido en el entorno antes de iniciar; si falta o está vacío, el servicio fallará al arrancar. Asegúrate de exportarlo en la sesión (`export JWT_SECRET=...` en Bash o `$env:JWT_SECRET="..."` en PowerShell).
+- **Vía manual con Docker Compose:** antes de ejecutar `docker compose --profile services up -d --build`, define `JWT_SECRET` e `INTERNAL_SHARED_SECRET` (con secretos distintos entre sí) en el archivo `.env` de la raíz del repositorio (por ejemplo, `echo "JWT_SECRET=$(openssl rand -hex 48)" >> .env` y `echo "INTERNAL_SHARED_SECRET=$(openssl rand -hex 48)" >> .env`) o expórtalos como variables de entorno en tu terminal.
+- **Arranque local de microservicios sin Docker (`pnpm --filter <servicio> dev`):** cada servicio exige tener `JWT_SECRET` e `INTERNAL_SHARED_SECRET` definidos en el entorno antes de iniciar (sin valor por defecto, distintos entre sí y con el mismo `INTERNAL_SHARED_SECRET` compartido entre los 5 servicios: `gateway`, `identity`, `catalog`, `session`, `ordering`); si falta alguno o está vacío, el servicio fallará al arrancar. Asegúrate de exportarlos en la sesión (`export JWT_SECRET=... INTERNAL_SHARED_SECRET=...` en Bash o `$env:JWT_SECRET="..."; $env:INTERNAL_SHARED_SECRET="..."` en PowerShell).
 
 ---
 
@@ -314,7 +314,7 @@ Si el teléfono móvil no puede cargar la PWA o no se conecta al Gateway tras es
 > ### Entorno estrictamente para Demostración y Pruebas Locales
 > - Las credenciales `admin` / `admin` y la configuración `MIN_ADMIN_PASSWORD_LENGTH=4` han sido diseñadas **exclusivamente para facilitar pruebas locales y evaluaciones en red de desarrollo**.
 > - **NUNCA DEBEN UTILIZARSE EN ENTORNOS DE PRODUCCIÓN**.
-> - En producción, la variable `MIN_ADMIN_PASSWORD_LENGTH` asume por defecto su valor seguro de `8` caracteres, las contraseñas deben cumplir políticas de alta entropía y secretos como `JWT_SECRET` (obligatorio en todos los entornos, sin valor por defecto) y `POSTGRES_PASSWORD` deben generarse aleatoriamente mediante algoritmos criptográficos.
+> - En producción, la variable `MIN_ADMIN_PASSWORD_LENGTH` asume por defecto su valor seguro de `8` caracteres, las contraseñas deben cumplir políticas de alta entropía y secretos como `JWT_SECRET`, `INTERNAL_SHARED_SECRET` (ambos obligatorios en todos los entornos, sin valor por defecto y distintos entre sí; `INTERNAL_SHARED_SECRET` debe compartir el mismo valor en los 5 servicios: `gateway`, `identity`, `catalog`, `session`, `ordering`) y `POSTGRES_PASSWORD` deben generarse aleatoriamente mediante algoritmos criptográficos.
 > - Si deseas personalizar la contraseña del usuario demo en pruebas locales, define la variable de entorno `DEMO_ADMIN_PASSWORD` antes de iniciar:
 >   ```bash
 >   DEMO_ADMIN_PASSWORD=MiContrasena123 pnpm demo

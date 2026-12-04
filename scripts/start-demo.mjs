@@ -20,7 +20,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensureJwtSecret } from './lib/ensure-jwt-secret.mjs';
+import { ensureEnvSecret } from './lib/ensure-env-secret.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -440,9 +440,17 @@ function printBanner(lanIp, candidates = []) {
 async function main() {
   checkPrerequisites();
   const { selectedIp: lanIp, candidates } = determineLanIp();
-  const jwtSecretResult = ensureJwtSecret({ rootDir: ROOT_DIR, env: process.env });
+  const jwtSecretResult = ensureEnvSecret({ name: 'JWT_SECRET', rootDir: ROOT_DIR, env: process.env });
   if (jwtSecretResult.generated) {
     console.log('[start-demo] JWT_SECRET generado automáticamente en .env para el entorno local.');
+  }
+  const internalSecretResult = ensureEnvSecret({
+    name: 'INTERNAL_SHARED_SECRET',
+    rootDir: ROOT_DIR,
+    env: process.env,
+  });
+  if (internalSecretResult.generated) {
+    console.log('[start-demo] INTERNAL_SHARED_SECRET generado automáticamente en .env para el entorno local.');
   }
   startBackendContainers(lanIp);
   await waitForGatewayHealth();
