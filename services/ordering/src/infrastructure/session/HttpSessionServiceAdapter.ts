@@ -33,6 +33,9 @@ export class HttpSessionServiceAdapter implements OrderingSessionPort {
             'x-tenant-id': tenantId,
             'x-user-role': 'service',
             'x-session-id': sessionId,
+            ...(process.env.INTERNAL_SHARED_SECRET
+              ? { 'x-internal-token': process.env.INTERNAL_SHARED_SECRET }
+              : {}),
           },
         },
         (res) => {
@@ -56,10 +59,11 @@ export class HttpSessionServiceAdapter implements OrderingSessionPort {
               clearTimeout(timeoutTimer);
               timeoutTimer = null;
             }
-            if (res.statusCode === 200) {
+            if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
               try {
                 const parsedData = JSON.parse(data);
                 resolve({
+                  ...parsedData,
                   sessionId: parsedData.sessionId || parsedData.id,
                   tenantId: parsedData.tenantId,
                   tableId: parsedData.tableId,
@@ -70,17 +74,10 @@ export class HttpSessionServiceAdapter implements OrderingSessionPort {
               }
             } else if (res.statusCode === 404) {
               resolve(null);
-            } else if (res.statusCode && res.statusCode >= 500) {
-              reject(
-                new SessionUnreachableError(
-                  `Session service respondió con error de servidor ${res.statusCode}: ${data}`
-                )
-              );
             } else {
-              // Cualquier otro error de sesión
               reject(
                 new SessionUnreachableError(
-                  `Session service respondió con status no esperado ${res.statusCode}: ${data}`
+                  `Session service responded with status ${res.statusCode}: ${data}`
                 )
               );
             }
@@ -149,6 +146,9 @@ export class HttpSessionServiceAdapter implements OrderingSessionPort {
             'x-tenant-id': tenantId,
             'x-user-id': requester.userId,
             'x-user-role': requester.role,
+            ...(process.env.INTERNAL_SHARED_SECRET
+              ? { 'x-internal-token': process.env.INTERNAL_SHARED_SECRET }
+              : {}),
           },
         },
         (res) => {

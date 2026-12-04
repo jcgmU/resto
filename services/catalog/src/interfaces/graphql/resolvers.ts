@@ -254,7 +254,7 @@ export function createResolvers(deps: {
     Product: {
       category: async (parent: any, _args: any, context: CatalogContext) => {
         const cat = await categoryRepo.findById(context.tenantId, parent.categoryId);
-        return cat || { id: parent.categoryId, name: 'Default', sortOrder: 0, isActive: true, products: [] };
+        return cat || { id: parent.categoryId, name: 'Default', sortOrder: 0, isActive: true, destination: 'kitchen', products: [] };
       },
       modifierGroups: async (parent: any, _args: any, _context: CatalogContext) => {
         if (parent.modifierGroups && parent.modifierGroups.length > 0) {
@@ -269,9 +269,12 @@ export function createResolvers(deps: {
         return [];
       },
       price: (parent: any) => Number(parent.price),
+      prepTimeMinutes: (parent: any) => (parent.prepTimeMinutes != null ? Number(parent.prepTimeMinutes) : null),
+      imageUrl: (parent: any) => parent.imageUrl || null,
     },
 
     Category: {
+      destination: (parent: any) => parent.destination || 'kitchen',
       products: async (parent: any, _args: any, context: CatalogContext) => {
         const list = await productRepo.listByTenant(context.tenantId, { categoryId: parent.id });
         return list.map((p) => ({ ...p, price: Number(p.price) }));

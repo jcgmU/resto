@@ -1,9 +1,7 @@
 import {
   CategoryRepository,
-  ProductRepository,
   ModifierGroupRepository,
   CategoryDTO,
-  ProductDTO,
   ModifierGroupDTO,
   ModifierOptionDTO,
 } from '@packages/shared-types';
@@ -16,6 +14,7 @@ export class InMemoryCategoryRepository implements CategoryRepository {
       name: 'Entradas',
       sortOrder: 0,
       isActive: true,
+      destination: 'kitchen',
     },
     {
       id: 'category-with-products',
@@ -23,6 +22,7 @@ export class InMemoryCategoryRepository implements CategoryRepository {
       name: 'Platos Fuertes',
       sortOrder: 1,
       isActive: true,
+      destination: 'kitchen',
     },
     {
       id: 'cat-b',
@@ -30,11 +30,14 @@ export class InMemoryCategoryRepository implements CategoryRepository {
       name: 'Bebidas B',
       sortOrder: 0,
       isActive: true,
+      destination: 'bar',
     },
   ];
 
   async listByTenant(tenantId: string): Promise<CategoryDTO[]> {
-    return this.categories.filter((c) => c.tenantId === tenantId);
+    return this.categories
+      .filter((c) => c.tenantId === tenantId)
+      .sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name));
   }
 
   async findById(tenantId: string, id: string): Promise<CategoryDTO | null> {
@@ -42,13 +45,18 @@ export class InMemoryCategoryRepository implements CategoryRepository {
   }
 
   async save(tenantId: string, category: CategoryDTO): Promise<CategoryDTO> {
+    const normalized: CategoryDTO = {
+      ...category,
+      tenantId,
+      destination: category.destination || 'kitchen',
+    };
     const existingIndex = this.categories.findIndex((c) => c.tenantId === tenantId && c.id === category.id);
     if (existingIndex >= 0) {
-      this.categories[existingIndex] = category;
+      this.categories[existingIndex] = normalized;
     } else {
-      this.categories.push({ ...category, tenantId });
+      this.categories.push(normalized);
     }
-    return category;
+    return normalized;
   }
 
   async delete(tenantId: string, id: string): Promise<void> {

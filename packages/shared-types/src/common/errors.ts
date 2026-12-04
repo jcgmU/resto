@@ -18,7 +18,15 @@ export type DomainErrorCode =
   | 'TABLES_NOT_DELETABLE'
   | 'TABLE_HAS_ACTIVE_SESSION'
   | 'SESSION_NOT_FOUND'
-  | 'SESSION_EXPIRED';
+  | 'SESSION_EXPIRED'
+  | 'INVALID_SESSION_STATE'
+  | 'TABLE_RESERVED'
+  | 'ZONE_NOT_FOUND'
+  | 'ZONE_HAS_TABLES'
+  | 'TABLE_HAS_ACTIVE_RESERVATION'
+  | 'RESERVATION_NOT_FOUND'
+  | 'QR_DISABLED'
+  | 'ORDERS_NOT_DELIVERED';
 
 export class DomainError extends Error {
   constructor(

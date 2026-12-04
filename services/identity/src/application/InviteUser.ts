@@ -1,11 +1,22 @@
 import {
   InviteUserUseCase,
+  InviteUserInput,
   UserDTO,
   UserRepository,
   PasswordHasher,
+  UserRole,
+  MonitorKind,
   DomainError,
 } from '@packages/shared-types';
 import { FakePasswordHasher } from '../infrastructure/fakes/InMemoryIdentityAdapters';
+
+const ALLOWED_INVITE_ROLES: readonly UserRole[] = [
+  'MANAGER',
+  'STAFF',
+  'WAITER',
+  'MONITOR',
+  'CASHIER',
+];
 
 export class InviteUserUseCaseImpl implements InviteUserUseCase {
   constructor(
@@ -13,26 +24,44 @@ export class InviteUserUseCaseImpl implements InviteUserUseCase {
     private readonly passwordHasher: PasswordHasher = new FakePasswordHasher()
   ) {}
 
-  async execute(input: {
-    tenantId: string;
-    email: string;
-    displayName: string;
-    password?: string;
-    role: 'MANAGER' | 'STAFF';
-  }): Promise<UserDTO> {
-    if (!input.displayName || !input.displayName.trim()) {
+  async execute(input: InviteUserInput): Promise<UserDTO> {
+    if (!input || !input.email || typeof input.email !== 'string' || !input.email.trim()) {
+      throw new DomainError('VALIDATION_ERROR', 'El email es obligatorio');
+    }
+    if (!input.displayName || typeof input.displayName !== 'string' || !input.displayName.trim()) {
       throw new DomainError('VALIDATION_ERROR', 'Display name is required');
     }
 
-    if (input.role !== 'MANAGER' && input.role !== 'STAFF') {
-      throw new DomainError('VALIDATION_ERROR', 'Role must be MANAGER or STAFF');
+    const role = (
+      typeof input.role === 'string' ? input.role.trim().toUpperCase() : input.role
+    ) as UserRole;
+    if (!role || !ALLOWED_INVITE_ROLES.includes(role)) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        'Role must be MANAGER, STAFF, WAITER, MONITOR or CASHIER'
+      );
     }
 
-    if (!input.password || input.password.length < 8) {
+    if (role === 'MONITOR') {
+      if (!input.monitorKind || !['kitchen', 'bar'].includes(input.monitorKind)) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          'El tipo de monitor (kitchen o bar) es obligatorio para el rol MONITOR'
+        );
+      }
+    }
+
+    if (
+      !input.password ||
+      typeof input.password !== 'string' ||
+      !input.password.trim() ||
+      input.password.length < 8
+    ) {
       throw new DomainError('VALIDATION_ERROR', 'Password must be at least 8 characters');
     }
 
-    const existing = await this.userRepo.findByEmail('', input.email);
+    const email = input.email.trim().toLowerCase();
+    const existing = await this.userRepo.findByEmail('', email);
     if (existing) {
       throw new DomainError('EMAIL_TAKEN', 'El email ya está registrado');
     }
@@ -43,16 +72,17 @@ export class InviteUserUseCaseImpl implements InviteUserUseCase {
     const savedUser = await this.userRepo.save({
       id: userId,
       tenantId: input.tenantId,
-      email: input.email,
+      email,
       displayName: input.displayName.trim(),
-      role: input.role,
+      role,
       status: 'ACTIVE',
       passwordHash,
+      monitorKind: role === 'MONITOR' ? (input.monitorKind as MonitorKind) : null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
 
-    const { passwordHash: _hash, ...userDto } = savedUser as any;
+    const { passwordHash: _hash, ...userDto } = savedUser as UserDTO & { passwordHash?: string };
     return userDto;
   }
 }

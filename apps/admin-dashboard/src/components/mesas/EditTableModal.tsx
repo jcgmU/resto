@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FOCUSABLE_SELECTOR, TableItem } from './types';
-import { updateTable } from '../../lib/tablesApi';
+import type { ZoneDTO } from '@packages/shared-types';
+import { FOCUSABLE_SELECTOR, type TableItem } from './types';
+import { isTableDisabled, updateTable } from '../../lib/tablesApi';
 
 export interface EditTableModalProps {
   table: TableItem | null;
+  zones?: ZoneDTO[];
   onClose: () => void;
   onSuccess: (updated: TableItem) => void | Promise<void>;
 }
@@ -22,11 +24,19 @@ function formatConflictList(conflicts: unknown): string {
   return labels.length > 0 ? ` (${labels.join(', ')})` : '';
 }
 
-export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProps) {
+function getDisplayTitle(label: string): string {
+  const trimmed = (label || '').trim();
+  if (!trimmed) return 'Mesa';
+  return /^\d+$/.test(trimmed) ? `Mesa ${trimmed}` : trimmed;
+}
+
+export function EditTableModal({ table, zones = [], onClose, onSuccess }: EditTableModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
   const [label, setLabel] = useState<string>(table?.label ?? '');
-  const [status, setStatus] = useState<'active' | 'inactive'>(
-    table?.status === 'inactive' ? 'inactive' : 'active'
+  const [capacityRaw, setCapacityRaw] = useState<string>(String(table?.capacity ?? 4));
+  const [zoneId, setZoneId] = useState<string>(table?.zoneId ?? '');
+  const [status, setStatus] = useState<'AVAILABLE' | 'DISABLED'>(
+    table && isTableDisabled(table) ? 'DISABLED' : 'AVAILABLE'
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +44,9 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
   useEffect(() => {
     if (!table) return;
     setLabel(table.label ?? '');
-    setStatus(table.status === 'inactive' ? 'inactive' : 'active');
+    setCapacityRaw(String(table.capacity ?? 4));
+    setZoneId(table.zoneId ?? '');
+    setStatus(isTableDisabled(table) ? 'DISABLED' : 'AVAILABLE');
     setError(null);
     setSaving(false);
   }, [table]);
@@ -82,6 +94,8 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
 
   if (!table) return null;
 
+  const displayTitle = getDisplayTitle(table.label);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -92,12 +106,28 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
       return;
     }
 
+    const parsedCapacity = Number(capacityRaw);
+    if (!Number.isInteger(parsedCapacity) || parsedCapacity < 1) {
+      setError('La capacidad debe ser un número entero positivo.');
+      return;
+    }
+
     setSaving(true);
     try {
-      const updated = await updateTable(table.tableId, {
+      const patch: {
+        label: string;
+        capacity: number;
+        status: 'AVAILABLE' | 'DISABLED';
+        zoneId?: string;
+      } = {
         label: trimmedLabel,
+        capacity: parsedCapacity,
         status,
-      });
+      };
+      if (zoneId.trim()) {
+        patch.zoneId = zoneId.trim();
+      }
+      const updated = await updateTable(table.tableId, patch);
       await onSuccess(updated);
       onClose();
     } catch (err: any) {
@@ -155,17 +185,19 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
       style={{
         position: 'fixed',
         inset: 0,
-        backgroundColor: 'color-mix(in srgb, var(--bento-tinta) 45%, transparent)',
+        backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
+        backdropFilter: 'blur(4px)',
+        WebkitBackdropFilter: 'blur(4px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 50,
+        zIndex: 1000,
         padding: '16px',
       }}
     >
       <div
         style={{
-          backgroundColor: 'var(--bento-papel)',
+          backgroundColor: 'var(--bento-card-bg-solid)',
           color: 'var(--bento-text)',
           padding: '24px',
           borderRadius: 'var(--bento-card-radius)',
@@ -188,12 +220,12 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
             style={{
               margin: 0,
               fontSize: '1.25rem',
-              fontWeight: 700,
+              fontWeight: 600,
               fontFamily: 'var(--bento-font-heading)',
-              color: 'var(--bento-text)',
+              color: 'var(--bento-text-strong)',
             }}
           >
-            Editar Mesa — {table.label}
+            Editar {displayTitle}
           </h2>
           <button
             type="button"
@@ -217,9 +249,9 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
             role="alert"
             style={{
               padding: '10px 14px',
-              backgroundColor: 'var(--bento-papel)',
-              color: 'var(--bento-destructive)',
-              border: '1px solid var(--bento-destructive)',
+              backgroundColor: 'var(--bento-note-item-bg)',
+              color: 'var(--bento-status-occupied-text)',
+              border: '1px solid var(--bento-status-occupied)',
               borderRadius: 'var(--bento-inner-radius)',
               marginBottom: '16px',
               fontSize: '0.875rem',
@@ -229,8 +261,8 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
           </div>
         )}
 
-        <form onSubmit={handleSubmit}>
-          <div style={{ marginBottom: '16px' }}>
+        <form noValidate onSubmit={handleSubmit}>
+          <div style={{ marginBottom: '14px' }}>
             <label
               htmlFor="edit-table-label-input"
               style={{
@@ -256,7 +288,7 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
                 padding: '10px 14px',
                 borderRadius: 'var(--bento-inner-radius)',
                 border: '1px solid var(--bento-border)',
-                backgroundColor: 'var(--bento-papel)',
+                backgroundColor: 'var(--bento-subtle)',
                 color: 'var(--bento-text)',
                 fontSize: '0.95rem',
                 boxSizing: 'border-box',
@@ -264,6 +296,94 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
               }}
               autoFocus
             />
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: zones.length > 0 ? '140px 1fr' : '1fr',
+              gap: '12px',
+              marginBottom: '16px',
+            }}
+          >
+            <div>
+              <label
+                htmlFor="edit-table-capacity-input"
+                style={{
+                  display: 'block',
+                  marginBottom: '6px',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  color: 'var(--bento-text)',
+                }}
+              >
+                Capacidad (Puestos)
+              </label>
+              <input
+                id="edit-table-capacity-input"
+                type="number"
+                min={1}
+                value={capacityRaw}
+                onChange={(e) => {
+                  setCapacityRaw(e.target.value);
+                  if (error) setError(null);
+                }}
+                style={{
+                  width: '100%',
+                  padding: '10px 14px',
+                  borderRadius: 'var(--bento-inner-radius)',
+                  border: '1px solid var(--bento-border)',
+                  backgroundColor: 'var(--bento-subtle)',
+                  color: 'var(--bento-text)',
+                  fontSize: '0.95rem',
+                  boxSizing: 'border-box',
+                  fontFamily: 'var(--bento-font-body)',
+                }}
+              />
+            </div>
+
+            {zones.length > 0 && (
+              <div>
+                <label
+                  htmlFor="edit-table-zone-select"
+                  style={{
+                    display: 'block',
+                    marginBottom: '6px',
+                    fontSize: '0.875rem',
+                    fontWeight: 600,
+                    color: 'var(--bento-text)',
+                  }}
+                >
+                  Zona
+                </label>
+                <select
+                  id="edit-table-zone-select"
+                  value={zoneId}
+                  onChange={(e) => {
+                    setZoneId(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '10px 14px',
+                    borderRadius: 'var(--bento-inner-radius)',
+                    border: '1px solid var(--bento-border)',
+                    backgroundColor: 'var(--bento-subtle)',
+                    color: 'var(--bento-text)',
+                    fontSize: '0.95rem',
+                    boxSizing: 'border-box',
+                    fontFamily: 'var(--bento-font-body)',
+                  }}
+                >
+                  <option value="">(Sin zona asignada)</option>
+                  {zones.map((z) => (
+                    <option key={z.id} value={z.id}>
+                      {z.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div style={{ marginBottom: '20px' }}>
@@ -281,21 +401,25 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
                 type="button"
-                aria-pressed={status === 'active'}
-                onClick={() => setStatus('active')}
+                aria-pressed={status === 'AVAILABLE'}
+                onClick={() => setStatus('AVAILABLE')}
                 style={{
                   flex: 1,
                   minHeight: '42px',
                   padding: '8px 12px',
                   borderRadius: 'var(--bento-inner-radius)',
                   border:
-                    status === 'active'
-                      ? '2px solid var(--bento-tinta)'
+                    status === 'AVAILABLE'
+                      ? '2px solid var(--bento-primary)'
                       : '1px solid var(--bento-border)',
                   backgroundColor:
-                    status === 'active' ? 'var(--bento-tinta)' : 'var(--bento-papel)',
+                    status === 'AVAILABLE'
+                      ? 'var(--bento-primary)'
+                      : 'var(--bento-subtle)',
                   color:
-                    status === 'active' ? 'var(--bento-papel)' : 'var(--bento-text)',
+                    status === 'AVAILABLE'
+                      ? 'var(--bento-card-bg-solid)'
+                      : 'var(--bento-text)',
                   fontWeight: 600,
                   cursor: 'pointer',
                   fontSize: '0.85rem',
@@ -306,21 +430,25 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
               </button>
               <button
                 type="button"
-                aria-pressed={status === 'inactive'}
-                onClick={() => setStatus('inactive')}
+                aria-pressed={status === 'DISABLED'}
+                onClick={() => setStatus('DISABLED')}
                 style={{
                   flex: 1,
                   minHeight: '42px',
                   padding: '8px 12px',
                   borderRadius: 'var(--bento-inner-radius)',
                   border:
-                    status === 'inactive'
-                      ? '2px solid var(--bento-tinta)'
+                    status === 'DISABLED'
+                      ? '2px solid var(--bento-primary)'
                       : '1px solid var(--bento-border)',
                   backgroundColor:
-                    status === 'inactive' ? 'var(--bento-tinta)' : 'var(--bento-papel)',
+                    status === 'DISABLED'
+                      ? 'var(--bento-primary)'
+                      : 'var(--bento-subtle)',
                   color:
-                    status === 'inactive' ? 'var(--bento-papel)' : 'var(--bento-text)',
+                    status === 'DISABLED'
+                      ? 'var(--bento-card-bg-solid)'
+                      : 'var(--bento-text)',
                   fontWeight: 600,
                   cursor: 'pointer',
                   fontSize: '0.85rem',
@@ -339,7 +467,7 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
               style={{
                 minHeight: '44px',
                 padding: '0 18px',
-                backgroundColor: 'transparent',
+                backgroundColor: 'var(--bento-card-bg-solid)',
                 color: 'var(--bento-text)',
                 border: '1px solid var(--bento-border)',
                 borderRadius: 'var(--bento-pill-radius)',
@@ -356,16 +484,16 @@ export function EditTableModal({ table, onClose, onSuccess }: EditTableModalProp
               style={{
                 minHeight: '44px',
                 padding: '0 20px',
-                backgroundColor: 'var(--bento-tinta)',
-                color: 'var(--bento-papel)',
-                border: '1px solid var(--bento-tinta)',
+                backgroundColor: 'var(--bento-primary)',
+                color: 'var(--bento-card-bg-solid)',
+                border: '1px solid var(--bento-primary)',
                 borderRadius: 'var(--bento-pill-radius)',
                 cursor: saving ? 'not-allowed' : 'pointer',
                 fontWeight: 600,
                 fontFamily: 'var(--bento-font-body)',
               }}
             >
-              {saving ? 'Guardando...' : 'Guardar cambios'}
+              {saving ? 'Guardando...' : 'Guardar Cambios'}
             </button>
           </div>
         </form>

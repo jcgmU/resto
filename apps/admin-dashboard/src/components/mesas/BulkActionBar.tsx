@@ -41,10 +41,13 @@ export function BulkActionBar({
         gap: '12px',
         padding: '12px 16px',
         marginBottom: '16px',
-        backgroundColor: 'var(--bento-papel)',
+        backgroundColor: 'var(--bento-card-bg)',
+        backdropFilter: 'blur(8px)',
+        WebkitBackdropFilter: 'blur(8px)',
         color: 'var(--bento-text)',
         border: '1px solid var(--bento-border)',
         borderRadius: 'var(--bento-card-radius)',
+        boxShadow: 'var(--bento-card-shadow)',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
@@ -52,7 +55,7 @@ export function BulkActionBar({
           style={{
             fontWeight: 700,
             fontSize: '0.9rem',
-            color: 'var(--bento-text)',
+            color: 'var(--bento-text-strong)',
           }}
         >
           {selectedCount} seleccionada(s)
@@ -65,13 +68,14 @@ export function BulkActionBar({
           style={{
             minHeight: '36px',
             padding: '0 12px',
-            backgroundColor: 'var(--bento-hueso)',
+            backgroundColor: 'var(--bento-card-bg-solid)',
             color: 'var(--bento-text)',
             border: '1px solid var(--bento-border)',
             borderRadius: 'var(--bento-pill-radius)',
             cursor: busy ? 'not-allowed' : 'pointer',
             fontWeight: 600,
             fontSize: '0.85rem',
+            fontFamily: 'var(--bento-font-body)',
           }}
         >
           {allSelected ? 'Deseleccionar todas' : 'Seleccionar todas'}
@@ -90,6 +94,7 @@ export function BulkActionBar({
             cursor: busy ? 'not-allowed' : 'pointer',
             fontWeight: 600,
             fontSize: '0.85rem',
+            fontFamily: 'var(--bento-font-body)',
           }}
         >
           Limpiar selección
@@ -104,13 +109,14 @@ export function BulkActionBar({
           style={{
             minHeight: '38px',
             padding: '0 14px',
-            backgroundColor: 'var(--bento-papel)',
-            color: 'var(--bento-text)',
-            border: '1px solid var(--bento-border)',
+            backgroundColor: 'var(--bento-status-available-bg)',
+            color: 'var(--bento-status-available-text)',
+            border: '1px solid var(--bento-status-available)',
             borderRadius: 'var(--bento-pill-radius)',
             cursor: busy ? 'not-allowed' : 'pointer',
             fontWeight: 600,
             fontSize: '0.85rem',
+            fontFamily: 'var(--bento-font-body)',
           }}
         >
           Activar
@@ -122,13 +128,14 @@ export function BulkActionBar({
           style={{
             minHeight: '38px',
             padding: '0 14px',
-            backgroundColor: 'var(--bento-papel)',
+            backgroundColor: 'var(--bento-card-bg-solid)',
             color: 'var(--bento-text)',
             border: '1px solid var(--bento-border)',
             borderRadius: 'var(--bento-pill-radius)',
             cursor: busy ? 'not-allowed' : 'pointer',
             fontWeight: 600,
             fontSize: '0.85rem',
+            fontFamily: 'var(--bento-font-body)',
           }}
         >
           Desactivar
@@ -140,13 +147,14 @@ export function BulkActionBar({
           style={{
             minHeight: '38px',
             padding: '0 14px',
-            backgroundColor: 'var(--bento-tinta)',
-            color: 'var(--bento-papel)',
-            border: '1px solid var(--bento-tinta)',
+            backgroundColor: 'var(--bento-primary)',
+            color: 'var(--bento-card-bg-solid)',
+            border: '1px solid var(--bento-primary)',
             borderRadius: 'var(--bento-pill-radius)',
             cursor: busy ? 'not-allowed' : 'pointer',
             fontWeight: 600,
             fontSize: '0.85rem',
+            fontFamily: 'var(--bento-font-body)',
           }}
         >
           Editar / Renombrar en lote
@@ -158,13 +166,14 @@ export function BulkActionBar({
           style={{
             minHeight: '38px',
             padding: '0 14px',
-            backgroundColor: 'var(--bento-destructive)',
-            color: 'var(--bento-papel)',
-            border: '1px solid var(--bento-destructive)',
+            backgroundColor: 'var(--bento-status-occupied-strong)',
+            color: 'var(--bento-card-bg-solid)',
+            border: '1px solid var(--bento-status-occupied-strong)',
             borderRadius: 'var(--bento-pill-radius)',
             cursor: busy ? 'not-allowed' : 'pointer',
             fontWeight: 600,
             fontSize: '0.85rem',
+            fontFamily: 'var(--bento-font-body)',
           }}
         >
           Eliminar seleccionadas

@@ -106,17 +106,19 @@ export function CreateTableModal({
       style={{
         position: 'fixed',
         inset: 0,
-        backgroundColor: 'color-mix(in srgb, var(--bento-tinta) 45%, transparent)',
+        backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
+        backdropFilter: 'blur(4px)',
+        WebkitBackdropFilter: 'blur(4px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 50,
+        zIndex: 1000,
         padding: '16px',
       }}
     >
       <div
         style={{
-          backgroundColor: 'var(--bento-papel)',
+          backgroundColor: 'var(--bento-card-bg-solid)',
           color: 'var(--bento-text)',
           padding: '24px',
           borderRadius: 'var(--bento-card-radius)',
@@ -131,9 +133,9 @@ export function CreateTableModal({
           style={{
             margin: '0 0 16px 0',
             fontSize: '1.25rem',
-            fontWeight: 700,
+            fontWeight: 600,
             fontFamily: 'var(--bento-font-heading)',
-            color: 'var(--bento-text)',
+            color: 'var(--bento-text-strong)',
           }}
         >
           Nueva Mesa
@@ -144,9 +146,9 @@ export function CreateTableModal({
             role="alert"
             style={{
               padding: '10px 14px',
-              backgroundColor: 'var(--bento-papel)',
-              color: 'var(--bento-destructive)',
-              border: '1px solid var(--bento-destructive)',
+              backgroundColor: 'var(--bento-note-item-bg)',
+              color: 'var(--bento-status-occupied-text)',
+              border: '1px solid var(--bento-status-occupied)',
               borderRadius: 'var(--bento-inner-radius)',
               marginBottom: '16px',
               fontSize: '0.875rem',
@@ -181,7 +183,7 @@ export function CreateTableModal({
                 padding: '10px 14px',
                 borderRadius: 'var(--bento-inner-radius)',
                 border: '1px solid var(--bento-border)',
-                backgroundColor: 'var(--bento-papel)',
+                backgroundColor: 'var(--bento-subtle)',
                 color: 'var(--bento-text)',
                 fontSize: '0.95rem',
                 boxSizing: 'border-box',
@@ -198,7 +200,7 @@ export function CreateTableModal({
               style={{
                 minHeight: '44px',
                 padding: '0 18px',
-                backgroundColor: 'transparent',
+                backgroundColor: 'var(--bento-card-bg-solid)',
                 color: 'var(--bento-text)',
                 border: '1px solid var(--bento-border)',
                 borderRadius: 'var(--bento-pill-radius)',
@@ -215,9 +217,9 @@ export function CreateTableModal({
               style={{
                 minHeight: '44px',
                 padding: '0 20px',
-                backgroundColor: 'var(--bento-tinta)',
-                color: 'var(--bento-papel)',
-                border: '1px solid var(--bento-tinta)',
+                backgroundColor: 'var(--bento-primary)',
+                color: 'var(--bento-card-bg-solid)',
+                border: '1px solid var(--bento-primary)',
                 borderRadius: 'var(--bento-pill-radius)',
                 cursor: creating ? 'not-allowed' : 'pointer',
                 fontWeight: 600,

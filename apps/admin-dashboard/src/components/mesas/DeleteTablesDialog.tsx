@@ -10,13 +10,23 @@ export interface DeleteTablesDialogProps {
   open: boolean;
   tablesToDelete: TableItem[];
   occupiedTableIds: Set<string>;
+  reservedTableIds?: Set<string>;
   onClose: () => void;
   onCompleted: (result: DeleteTablesBatchResult) => void | Promise<void>;
+}
+
+function formatTableDisplayLabel(label: string | undefined, fallbackId: string): string {
+  const trimmed = (label || '').trim();
+  if (!trimmed) return fallbackId;
+  return /^\d+$/.test(trimmed) ? `Mesa ${trimmed}` : trimmed;
 }
 
 function getFailureReasonLabel(code: DeleteBatchFailedItem['code'] | string): string {
   if (code === 'TABLE_HAS_ACTIVE_SESSION') {
     return 'Tiene una sesión activa';
+  }
+  if (code === 'TABLE_HAS_ACTIVE_RESERVATION') {
+    return 'Tiene una reserva activa';
   }
   if (code === 'TABLE_NOT_FOUND') {
     return 'Mesa no encontrada';
@@ -28,6 +38,7 @@ export function DeleteTablesDialog({
   open,
   tablesToDelete,
   occupiedTableIds,
+  reservedTableIds,
   onClose,
   onCompleted,
 }: DeleteTablesDialogProps) {
@@ -88,14 +99,34 @@ export function DeleteTablesDialog({
   const labelByTableId = useMemo(() => {
     const map = new Map<string, string>();
     tablesToDelete.forEach((t) => {
-      map.set(t.tableId, t.label || t.tableId);
+      map.set(t.tableId, formatTableDisplayLabel(t.label, t.tableId));
     });
     return map;
   }, [tablesToDelete]);
 
   const occupiedTables = useMemo(
-    () => tablesToDelete.filter((t) => occupiedTableIds.has(t.tableId)),
+    () =>
+      tablesToDelete.filter(
+        (t) =>
+          occupiedTableIds.has(t.tableId) ||
+          String(t.status || '').toUpperCase() === 'OCCUPIED'
+      ),
     [tablesToDelete, occupiedTableIds]
+  );
+
+  const reservedTables = useMemo(
+    () =>
+      tablesToDelete.filter((t) => {
+        const isOccupied =
+          occupiedTableIds.has(t.tableId) ||
+          String(t.status || '').toUpperCase() === 'OCCUPIED';
+        if (isOccupied) return false;
+        return (
+          Boolean(reservedTableIds?.has(t.tableId)) ||
+          String(t.status || '').toUpperCase() === 'RESERVED'
+        );
+      }),
+    [tablesToDelete, occupiedTableIds, reservedTableIds]
   );
 
   if (!open || tablesToDelete.length === 0) {
@@ -159,23 +190,26 @@ export function DeleteTablesDialog({
       style={{
         position: 'fixed',
         inset: 0,
-        backgroundColor: 'color-mix(in srgb, var(--bento-tinta) 45%, transparent)',
+        backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
+        backdropFilter: 'blur(4px)',
+        WebkitBackdropFilter: 'blur(4px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 50,
+        zIndex: 1000,
         padding: '16px',
       }}
     >
       <div
         style={{
-          backgroundColor: 'var(--bento-papel)',
+          backgroundColor: 'var(--bento-card-bg-solid)',
           color: 'var(--bento-text)',
           padding: '24px',
           borderRadius: 'var(--bento-card-radius)',
           width: '100%',
           maxWidth: '480px',
           border: '1px solid var(--bento-border)',
+          boxShadow: 'var(--bento-card-shadow)',
         }}
       >
         <h2
@@ -183,8 +217,9 @@ export function DeleteTablesDialog({
           style={{
             margin: '0 0 12px 0',
             fontSize: '1.25rem',
-            fontWeight: 700,
-            color: 'var(--bento-text)',
+            fontWeight: 600,
+            fontFamily: 'var(--bento-font-heading)',
+            color: 'var(--bento-text-strong)',
           }}
         >
           {batchResult
@@ -211,13 +246,20 @@ export function DeleteTablesDialog({
                 listStyle: 'none',
                 maxHeight: '180px',
                 overflowY: 'auto',
-                backgroundColor: 'var(--bento-hueso)',
+                backgroundColor: 'var(--bento-subtle)',
                 border: '1px solid var(--bento-border)',
                 borderRadius: 'var(--bento-inner-radius)',
               }}
             >
               {tablesToDelete.map((table) => {
-                const isOccupied = occupiedTableIds.has(table.tableId);
+                const isOccupied =
+                  occupiedTableIds.has(table.tableId) ||
+                  String(table.status || '').toUpperCase() === 'OCCUPIED';
+                const isReserved =
+                  !isOccupied &&
+                  (Boolean(reservedTableIds?.has(table.tableId)) ||
+                    String(table.status || '').toUpperCase() === 'RESERVED');
+
                 return (
                   <li
                     key={table.tableId}
@@ -230,16 +272,29 @@ export function DeleteTablesDialog({
                       color: 'var(--bento-text)',
                     }}
                   >
-                    <span style={{ fontWeight: 600 }}>{table.label}</span>
+                    <span style={{ fontWeight: 600 }}>
+                      {formatTableDisplayLabel(table.label, table.tableId)}
+                    </span>
                     {isOccupied && (
                       <span
                         style={{
                           fontSize: '0.75rem',
                           fontWeight: 600,
-                          color: 'var(--bento-destructive)',
+                          color: 'var(--bento-status-occupied-text)',
                         }}
                       >
                         Sesión activa
+                      </span>
+                    )}
+                    {isReserved && (
+                      <span
+                        style={{
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                          color: 'var(--bento-status-reserved-text)',
+                        }}
+                      >
+                        Reserva activa
                       </span>
                     )}
                   </li>
@@ -251,15 +306,31 @@ export function DeleteTablesDialog({
               <div
                 style={{
                   padding: '10px 14px',
-                  marginBottom: '16px',
-                  backgroundColor: 'var(--bento-papel)',
-                  color: 'var(--bento-destructive)',
-                  border: '1px solid var(--bento-destructive)',
+                  marginBottom: '12px',
+                  backgroundColor: 'var(--bento-note-item-bg)',
+                  color: 'var(--bento-status-occupied-text)',
+                  border: '1px solid var(--bento-status-occupied)',
                   borderRadius: 'var(--bento-inner-radius)',
                   fontSize: '0.85rem',
                 }}
               >
                 {`Aviso: ${occupiedTables.length} mesa(s) seleccionada(s) tienen una sesión activa y no podrán eliminarse hasta cerrar su sesión.`}
+              </div>
+            )}
+
+            {reservedTables.length > 0 && (
+              <div
+                style={{
+                  padding: '10px 14px',
+                  marginBottom: '12px',
+                  backgroundColor: 'var(--bento-note-general-bg)',
+                  color: 'var(--bento-status-reserved-text)',
+                  border: '1px solid var(--bento-status-reserved)',
+                  borderRadius: 'var(--bento-inner-radius)',
+                  fontSize: '0.85rem',
+                }}
+              >
+                {`Aviso: ${reservedTables.length} mesa(s) seleccionada(s) tienen una reserva activa y no podrán eliminarse hasta cancelar o sentar la reserva.`}
               </div>
             )}
 
@@ -269,9 +340,9 @@ export function DeleteTablesDialog({
                 style={{
                   padding: '10px 14px',
                   marginBottom: '16px',
-                  backgroundColor: 'var(--bento-papel)',
-                  color: 'var(--bento-destructive)',
-                  border: '1px solid var(--bento-destructive)',
+                  backgroundColor: 'var(--bento-note-item-bg)',
+                  color: 'var(--bento-status-occupied-text)',
+                  border: '1px solid var(--bento-status-occupied)',
                   borderRadius: 'var(--bento-inner-radius)',
                   fontSize: '0.85rem',
                 }}
@@ -288,12 +359,13 @@ export function DeleteTablesDialog({
                 style={{
                   minHeight: '42px',
                   padding: '0 16px',
-                  backgroundColor: 'transparent',
+                  backgroundColor: 'var(--bento-card-bg-solid)',
                   color: 'var(--bento-text)',
                   border: '1px solid var(--bento-border)',
                   borderRadius: 'var(--bento-pill-radius)',
                   cursor: submitting ? 'not-allowed' : 'pointer',
                   fontWeight: 600,
+                  fontFamily: 'var(--bento-font-body)',
                 }}
               >
                 Cancelar
@@ -305,12 +377,13 @@ export function DeleteTablesDialog({
                 style={{
                   minHeight: '42px',
                   padding: '0 18px',
-                  backgroundColor: 'var(--bento-destructive)',
-                  color: 'var(--bento-papel)',
-                  border: '1px solid var(--bento-destructive)',
+                  backgroundColor: 'var(--bento-status-occupied-strong)',
+                  color: 'var(--bento-card-bg-solid)',
+                  border: '1px solid var(--bento-status-occupied-strong)',
                   borderRadius: 'var(--bento-pill-radius)',
                   cursor: submitting ? 'not-allowed' : 'pointer',
                   fontWeight: 600,
+                  fontFamily: 'var(--bento-font-body)',
                 }}
               >
                 {submitting ? 'Eliminando...' : 'Eliminar mesas'}
@@ -324,9 +397,9 @@ export function DeleteTablesDialog({
               style={{
                 padding: '12px 14px',
                 marginBottom: '16px',
-                backgroundColor: 'var(--bento-hueso)',
+                backgroundColor: 'var(--bento-note-item-bg)',
                 color: 'var(--bento-text)',
-                border: '1px solid var(--bento-destructive)',
+                border: '1px solid var(--bento-status-occupied)',
                 borderRadius: 'var(--bento-inner-radius)',
                 fontSize: '0.9rem',
               }}
@@ -346,7 +419,7 @@ export function DeleteTablesDialog({
                         key={item.tableId}
                         style={{
                           marginBottom: '4px',
-                          color: 'var(--bento-destructive)',
+                          color: 'var(--bento-status-occupied-text)',
                         }}
                       >
                         <strong>{label}</strong>: {reason}
@@ -364,12 +437,13 @@ export function DeleteTablesDialog({
                 style={{
                   minHeight: '42px',
                   padding: '0 18px',
-                  backgroundColor: 'var(--bento-tinta)',
-                  color: 'var(--bento-papel)',
-                  border: '1px solid var(--bento-tinta)',
+                  backgroundColor: 'var(--bento-primary)',
+                  color: 'var(--bento-card-bg-solid)',
+                  border: '1px solid var(--bento-primary)',
                   borderRadius: 'var(--bento-pill-radius)',
                   cursor: 'pointer',
                   fontWeight: 600,
+                  fontFamily: 'var(--bento-font-body)',
                 }}
               >
                 Entendido

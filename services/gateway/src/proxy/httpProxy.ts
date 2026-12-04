@@ -5,16 +5,19 @@ export function createServiceProxy(target: string) {
   return createProxyMiddleware({
     target,
     changeOrigin: true,
+    proxyTimeout: 30000,
+    timeout: 30000,
     pathRewrite: (path: string) => path.replace(/^\/v1/, ''),
     on: {
       proxyReq: (proxyReq: any, req: any) => {
-        // Eliminar cabeceras de identidad que pudieran venir inyectadas por el cliente
+        // Eliminar cabeceras de identidad y token interno que pudieran venir inyectadas por el cliente
         proxyReq.removeHeader('x-user-id');
         proxyReq.removeHeader('x-tenant-id');
         proxyReq.removeHeader('x-user-role');
         proxyReq.removeHeader('x-role');
         proxyReq.removeHeader('x-session-id');
         proxyReq.removeHeader('x-table-id');
+        proxyReq.removeHeader('x-internal-token');
 
         const user = req.user;
         if (user) {
@@ -26,7 +29,14 @@ export function createServiceProxy(target: string) {
           if (user.tableId) proxyReq.setHeader('x-table-id', String(user.tableId));
         }
 
-        if (req.body !== undefined && req.body !== null) {
+        if (process.env.INTERNAL_SHARED_SECRET) {
+          proxyReq.setHeader('x-internal-token', process.env.INTERNAL_SHARED_SECRET);
+        }
+
+        const contentType = String(req.headers?.['content-type'] || '').toLowerCase();
+        const isMultipart = contentType.startsWith('multipart/');
+
+        if (!isMultipart && req.body !== undefined && req.body !== null) {
           const contentLength = req.headers?.['content-length'];
           const hasTransferEncoding = Boolean(req.headers?.['transfer-encoding']);
           const hasExplicitBody =

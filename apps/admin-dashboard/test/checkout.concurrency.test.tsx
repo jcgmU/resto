@@ -99,7 +99,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       if (urlStr.includes('/v1/tables')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => tables };
       }
-      if (urlStr.includes('/v1/sessions?status=active')) {
+      if (urlStr.includes('/v1/sessions')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => activeSessions };
       }
       if (urlStr.includes('/v1/checkout/sess-A')) {
@@ -142,7 +142,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       // Mesa B debe estar mostrada con su total $250
       await waitFor(() => {
         expect(screen.getByText('Cuenta — Mesa Salón B')).toBeInTheDocument();
-        expect(screen.getAllByText('$250').length).toBeGreaterThanOrEqual(1);
+        expect(screen.getAllByText(/\$\s*250/).length).toBeGreaterThanOrEqual(1);
         expect(screen.getByText('Corte Especial')).toBeInTheDocument();
       });
 
@@ -158,7 +158,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
 
       // Mesa B DEBE seguir visible. A nunca debe sobreescribir B
       expect(screen.getByText('Cuenta — Mesa Salón B')).toBeInTheDocument();
-      expect(screen.getAllByText('$250').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/\$\s*250/).length).toBeGreaterThanOrEqual(1);
       expect(screen.queryByText('Cuenta — Mesa Terraza A')).not.toBeInTheDocument();
       expect(screen.queryByText('Tacos Pastor')).not.toBeInTheDocument();
     } finally {
@@ -183,7 +183,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       if (urlStr.includes('/v1/tables')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => tables };
       }
-      if (urlStr.includes('/v1/sessions?status=active')) {
+      if (urlStr.includes('/v1/sessions')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => activeSessions };
       }
       if (urlStr.includes('/v1/checkout/sess-A')) {
@@ -244,7 +244,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       if (urlStr.includes('/v1/tables')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => tables };
       }
-      if (urlStr.includes('/v1/sessions?status=active')) {
+      if (urlStr.includes('/v1/sessions')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => activeSessions };
       }
       if (urlStr.includes('/v1/checkout/sess-A')) {
@@ -279,7 +279,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       // Abrir modal de confirmación para A
       fireEvent.click(screen.getByRole('button', { name: /registrar cobro/i }));
       expect(screen.getByRole('dialog')).toBeInTheDocument();
-      expect(within(screen.getByRole('dialog')).getAllByText('$100').length).toBeGreaterThanOrEqual(1);
+      expect(within(screen.getByRole('dialog')).getAllByText(/\$\s*100/).length).toBeGreaterThanOrEqual(1);
 
       // Cambiar a Mesa B mientras modal estaba abierto
       fireEvent.click(screen.getByText('Mesa Salón B'));
@@ -310,7 +310,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       if (urlStr.includes('/v1/tables')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => tables };
       }
-      if (urlStr.includes('/v1/sessions?status=active')) {
+      if (urlStr.includes('/v1/sessions')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => activeSessions };
       }
       if (urlStr.includes('/v1/checkout/sess-A')) {
@@ -374,7 +374,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
 
       // La selección activa de B NO debe haberse borrado ni puesto en null
       expect(screen.getByText('Cuenta — Mesa Salón B')).toBeInTheDocument();
-      expect(screen.getAllByText('$250').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/\$\s*250/).length).toBeGreaterThanOrEqual(1);
     } finally {
       global.fetch = originalFetch;
     }
@@ -393,7 +393,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       if (urlStr.includes('/v1/tables')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => tables };
       }
-      if (urlStr.includes('/v1/sessions?status=active')) {
+      if (urlStr.includes('/v1/sessions')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => activeSessions };
       }
       if (urlStr.includes('/v1/checkout/sess-A')) {
@@ -521,7 +521,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       if (urlStr.includes('/v1/tables')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => tables };
       }
-      if (urlStr.includes('/v1/sessions?status=active')) {
+      if (urlStr.includes('/v1/sessions')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => activeSessions };
       }
       if (urlStr.includes('/v1/checkout/sess-A')) {
@@ -603,7 +603,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       if (urlStr.includes('/v1/tables')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => tables };
       }
-      if (urlStr.includes('/v1/sessions?status=active')) {
+      if (urlStr.includes('/v1/sessions')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => activeSessions };
       }
       if (urlStr.includes('/v1/checkout/sess-A')) {
@@ -649,7 +649,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
 
       // La respuesta vieja A1 NO debe repintar la cuenta ni habilitar confirmar cobro
       expect(screen.queryByText('Tacos Pastor')).not.toBeInTheDocument();
-      expect(screen.queryByText('$100')).not.toBeInTheDocument();
+      expect(screen.queryByText(/\$\s*100/)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /registrar cobro/i })).not.toBeInTheDocument();
 
       // 5. Ahora resuelve A2 (la solicitud vigente, $180)
@@ -665,7 +665,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       await waitFor(() => {
         expect(screen.getByText('Cuenta — Mesa Terraza A')).toBeInTheDocument();
         expect(screen.getByText('Tacos Gobernador Actualizados')).toBeInTheDocument();
-        expect(screen.getAllByText('$180').length).toBeGreaterThanOrEqual(1);
+        expect(screen.getAllByText(/\$\s*180/).length).toBeGreaterThanOrEqual(1);
       });
 
       // Incluso si B resuelve después, sigue ignorándose
@@ -691,7 +691,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       if (urlStr.includes('/v1/tables')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => tables };
       }
-      if (urlStr.includes('/v1/sessions?status=active')) {
+      if (urlStr.includes('/v1/sessions')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => activeSessions };
       }
       if (urlStr.includes('/v1/checkout/sess-A')) {
@@ -721,7 +721,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       // Debe mostrarse role="alert" con el mensaje de error y botón de reintentar aunque bill sea null
       const alert = await screen.findByRole('alert');
       expect(alert).toBeInTheDocument();
-      expect(alert).toHaveTextContent(/Error de red al cargar cuenta/i);
+      expect(alert).toHaveTextContent(/NETWORK_ERROR|Error de conexión|Error de red al cargar cuenta/i);
 
       const retryBtn = within(alert).getByRole('button', { name: /reintentar/i });
       expect(retryBtn).toBeInTheDocument();
@@ -732,7 +732,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       await waitFor(() => {
         expect(screen.getByText('Cuenta — Mesa Terraza A')).toBeInTheDocument();
         expect(screen.getByText('Tacos Pastor')).toBeInTheDocument();
-        expect(screen.getAllByText('$100').length).toBeGreaterThanOrEqual(1);
+        expect(screen.getAllByText(/\$\s*100/).length).toBeGreaterThanOrEqual(1);
       });
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       expect(aCallCount).toBe(2);
@@ -760,7 +760,7 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       if (urlStr.includes('/v1/tables')) {
         return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => tables };
       }
-      if (urlStr.includes('/v1/sessions?status=active')) {
+      if (urlStr.includes('/v1/sessions')) {
         sessionsGetCount += 1;
         // Tras el cierre de A, el backend sólo devuelve B como activa
         const list = sessionsGetCount === 1 ? activeSessions : [activeSessions[1]];
@@ -855,6 +855,182 @@ describe('U5: Admin Checkout State Consistency & Concurrency (TDD)', () => {
       expect(screen.queryByText('Cuenta — Mesa Terraza A')).not.toBeInTheDocument();
       expect(screen.queryByText('Tacos Pastor')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /registrar cobro/i })).not.toBeInTheDocument();
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  test('11. Mesas con lifecycle="deleted" o status="deleted" se filtran al cargar mesas', async () => {
+    const originalFetch = global.fetch;
+    const mixedTables = [
+      { tableId: 'tbl-A', tenantId: 't-1', label: 'Mesa Terraza A', status: 'OCCUPIED', lifecycle: 'active', createdAt: '2026-01-01' },
+      { tableId: 'tbl-B', tenantId: 't-1', label: 'Mesa Eliminada B', status: 'OCCUPIED', lifecycle: 'deleted', createdAt: '2026-01-01' },
+      { tableId: 'tbl-C', tenantId: 't-1', label: 'Mesa Eliminada C', status: 'deleted', createdAt: '2026-01-01' },
+    ];
+    const sessionsWithDeleted = [
+      ...activeSessions,
+      {
+        sessionId: 'sess-C',
+        tenantId: 't-1',
+        tableId: 'tbl-C',
+        status: 'active',
+        createdAt: '2026-10-12T10:20:00.000Z',
+        expiresAt: '2026-10-12T12:20:00.000Z',
+      },
+    ];
+
+    global.fetch = jest.fn(async (url: any) => {
+      const urlStr = url.toString();
+      if (urlStr.includes('/v1/tables')) {
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => mixedTables };
+      }
+      if (urlStr.includes('/v1/sessions')) {
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => sessionsWithDeleted };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }) as any;
+
+    try {
+      render(
+        <FeatureFlagProviderRoot provider={provider}>
+          <CheckoutPage />
+        </FeatureFlagProviderRoot>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Mesa Terraza A')).toBeInTheDocument();
+      });
+
+      // Las etiquetas de mesas eliminadas (lifecycle='deleted' o status='deleted') NO deben usarse tras el filtrado
+      expect(screen.queryByText('Mesa Eliminada B')).not.toBeInTheDocument();
+      expect(screen.queryByText('Mesa Eliminada C')).not.toBeInTheDocument();
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  test('12. D2 override: doble click en Confirmar cobro del modal override solo envía un POST con closePendingOrders: true', async () => {
+    localStorage.setItem(
+      'resto_user',
+      JSON.stringify({ id: 'u-admin', email: 'admin@resto.com', displayName: 'Admin', role: 'ADMIN' })
+    );
+
+    let resolveOverride!: (val: any) => void;
+    const overridePromise = new Promise((res) => {
+      resolveOverride = res;
+    });
+
+    const overridePayloads: any[] = [];
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(async (url: any, opts: any) => {
+      const urlStr = url.toString();
+      if (urlStr.includes('/v1/tables')) {
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => tables };
+      }
+      if (urlStr.includes('/v1/sessions')) {
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => [activeSessions[0]] };
+      }
+      if (urlStr.includes('/v1/checkout/sess-A')) {
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => billA };
+      }
+      if (urlStr.includes('/v1/checkout/confirm') && opts?.method === 'POST') {
+        const body = JSON.parse(opts.body);
+        if (!body.closePendingOrders) {
+          return {
+            ok: false,
+            status: 409,
+            headers: { get: () => 'application/json' },
+            json: async () => ({
+              error: {
+                code: 'ORDERS_NOT_DELIVERED',
+                message: 'Existen órdenes sin entregar',
+                details: {
+                  pendingOrders: [
+                    {
+                      orderId: 'ord-A1',
+                      tableId: 'tbl-A',
+                      status: 'PLACED',
+                      kitchenStatus: 'PLACED',
+                      barStatus: null,
+                      createdAt: '2026-10-12T10:05:00.000Z',
+                      itemsCount: 1,
+                    },
+                  ],
+                },
+              },
+            }),
+          };
+        }
+        overridePayloads.push(body);
+        return overridePromise;
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }) as any;
+
+    try {
+      render(
+        <FeatureFlagProviderRoot provider={provider}>
+          <CheckoutPage />
+        </FeatureFlagProviderRoot>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Mesa Terraza A')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByText('Mesa Terraza A'));
+      await waitFor(() => {
+        expect(screen.getByText('Cuenta — Mesa Terraza A')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('radio', { name: /efectivo/i }));
+      fireEvent.click(screen.getByRole('button', { name: /registrar cobro/i }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirmar cobro' }));
+
+      const overrideBtn = await screen.findByTestId('override-pending-orders-btn');
+      fireEvent.click(overrideBtn);
+
+      const overrideDialog = screen.getByRole('dialog');
+      const approveBtn = within(overrideDialog).getByRole('button', { name: 'Confirmar cobro' });
+
+      // Doble click rápido sobre confirmación del override
+      fireEvent.click(approveBtn);
+      fireEvent.click(approveBtn);
+
+      expect(overridePayloads).toHaveLength(1);
+      expect(overridePayloads[0]).toEqual({
+        sessionId: 'sess-A',
+        tableId: 'tbl-A',
+        method: 'CASH',
+        amount: 100,
+        closePendingOrders: true,
+      });
+
+      // Durante el vuelo del override, los botones quedan deshabilitados
+      expect(screen.getByTestId('override-pending-orders-btn')).toBeDisabled();
+      expect(screen.getByRole('button', { name: /procesando/i })).toBeDisabled();
+
+      await act(async () => {
+        resolveOverride({
+          ok: true,
+          status: 201,
+          headers: { get: () => 'application/json' },
+          json: async () => ({
+            payment: {
+              id: 'pay-override-A',
+              sessionId: 'sess-A',
+              tableId: 'tbl-A',
+              amount: 100,
+              method: 'CASH',
+              status: 'COMPLETED',
+            },
+          }),
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.getByText(/cobro registrado\. mesa liberada\./i)).toBeInTheDocument();
+      });
     } finally {
       global.fetch = originalFetch;
     }

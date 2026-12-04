@@ -889,4 +889,139 @@ describe('Catalog Authorization & Query Limitation (U2)', () => {
       });
     });
   });
+
+  describe('ADR Trust Model #3: x-internal-token + x-user-role and Uploads Auth', () => {
+    const origInternalSecret = process.env.INTERNAL_SHARED_SECRET;
+
+    afterEach(() => {
+      if (origInternalSecret !== undefined) {
+        process.env.INTERNAL_SHARED_SECRET = origInternalSecret;
+      } else {
+        delete process.env.INTERNAL_SHARED_SECRET;
+      }
+    });
+
+    it('rejects x-user-role: ADMIN with arbitrary x-internal-token when INTERNAL_SHARED_SECRET is unset', async () => {
+      delete process.env.INTERNAL_SHARED_SECRET;
+      const res = await request(app)
+        .post('/graphql')
+        .set('x-tenant-id', TENANT)
+        .set('x-user-role', 'ADMIN')
+        .set('x-internal-token', 'any-fake-token')
+        .send({ query: `mutation { createCategory(input: { name: "Fake Internal Cat" }) { id } }` });
+
+      expect(res.body.errors).toBeDefined();
+      expect(res.body.errors[0].extensions?.code).toBe('FORBIDDEN');
+    });
+
+    it('allows x-user-role: ADMIN/MANAGER when paired with valid x-internal-token', async () => {
+      process.env.INTERNAL_SHARED_SECRET = 'integration-internal-secret';
+
+      const resAdmin = await request(app)
+        .post('/graphql')
+        .set('x-tenant-id', TENANT)
+        .set('x-internal-token', 'integration-internal-secret')
+        .set('x-user-role', 'ADMIN')
+        .send({ query: `mutation { createCategory(input: { name: "Trusted Internal Cat", destination: "bar" }) { id name destination } }` });
+
+      expect(resAdmin.body.errors).toBeUndefined();
+      expect(resAdmin.body.data.createCategory.name).toBe('Trusted Internal Cat');
+      expect(resAdmin.body.data.createCategory.destination).toBe('bar');
+
+      const resMgr = await request(app)
+        .post('/graphql')
+        .set('x-tenant-id', TENANT)
+        .set('x-internal-token', 'integration-internal-secret')
+        .set('x-user-role', 'MANAGER')
+        .send({ query: `mutation { createCategory(input: { name: "Trusted Manager Cat" }) { id name } }` });
+
+      expect(resMgr.body.errors).toBeUndefined();
+      expect(resMgr.body.data.createCategory.name).toBe('Trusted Manager Cat');
+    });
+
+    it('rejects x-user-role: STAFF even with valid x-internal-token on mutations', async () => {
+      process.env.INTERNAL_SHARED_SECRET = 'integration-internal-secret';
+
+      const res = await request(app)
+        .post('/graphql')
+        .set('x-tenant-id', TENANT)
+        .set('x-internal-token', 'integration-internal-secret')
+        .set('x-user-role', 'STAFF')
+        .send({ query: `mutation { createCategory(input: { name: "Staff Internal Cat" }) { id } }` });
+
+      expect(res.body.errors).toBeDefined();
+      expect(res.body.errors[0].extensions?.code).toBe('FORBIDDEN');
+    });
+
+    it('does not allow x-user-role: ADMIN + valid x-internal-token to override a verified guest or staff JWT', async () => {
+      process.env.INTERNAL_SHARED_SECRET = 'integration-internal-secret';
+
+      const guestToken = signTestJwt({ tenantId: TENANT, sessionId: 'sess-guest-1' });
+      const resGuestJwt = await request(app)
+        .post('/graphql')
+        .set('x-internal-token', 'integration-internal-secret')
+        .set('Authorization', `Bearer ${guestToken}`)
+        .set('x-user-role', 'ADMIN')
+        .send({ query: `mutation { createCategory(input: { name: "Escalated Guest JWT" }) { id } }` });
+
+      expect(resGuestJwt.body.errors).toBeDefined();
+      expect(resGuestJwt.body.errors[0].extensions?.code).toBe('FORBIDDEN');
+
+      const staffToken = signTestJwt({ tenantId: TENANT, role: 'STAFF' });
+      const resStaffJwt = await request(app)
+        .post('/graphql')
+        .set('x-internal-token', 'integration-internal-secret')
+        .set('Authorization', `Bearer ${staffToken}`)
+        .set('x-user-role', 'ADMIN')
+        .send({ query: `mutation { createCategory(input: { name: "Escalated Staff JWT" }) { id } }` });
+
+      expect(resStaffJwt.body.errors).toBeDefined();
+      expect(resStaffJwt.body.errors[0].extensions?.code).toBe('FORBIDDEN');
+    });
+
+    it('POST /uploads rejects raw x-user-role: ADMIN without valid JWT or x-internal-token', async () => {
+      delete process.env.INTERNAL_SHARED_SECRET;
+      const pngBuffer = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+
+      const res = await request(app)
+        .post('/uploads')
+        .set('x-user-role', 'ADMIN')
+        .attach('file', pngBuffer, 'hack.png');
+
+      expect(res.status).toBe(403);
+      expect(res.body.error?.code).toBe('FORBIDDEN');
+    });
+
+    it('POST /uploads allows ADMIN via verified JWT or valid x-internal-token + x-user-role', async () => {
+      const os = await import('os');
+      const tmpUploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-upload-auth-'));
+      const uploadApp = await createCatalogApp({
+        categoryRepo,
+        productRepo,
+        modifierGroupRepo,
+        uploadDir: tmpUploadDir,
+      });
+
+      try {
+        const pngBuffer = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+        const adminToken = signTestJwt({ tenantId: TENANT, role: 'ADMIN' });
+        const resJwt = await request(uploadApp)
+          .post('/uploads')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .attach('file', pngBuffer, 'jwt-ok.png');
+        expect(resJwt.status).toBe(201);
+
+        process.env.INTERNAL_SHARED_SECRET = 'integration-internal-secret';
+        const resInternal = await request(uploadApp)
+          .post('/uploads')
+          .set('x-internal-token', 'integration-internal-secret')
+          .set('x-user-role', 'MANAGER')
+          .attach('file', pngBuffer, 'internal-ok.png');
+        expect(resInternal.status).toBe(201);
+      } finally {
+        fs.rmSync(tmpUploadDir, { recursive: true, force: true });
+      }
+    });
+  });
 });

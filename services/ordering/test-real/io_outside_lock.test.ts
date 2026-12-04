@@ -21,15 +21,15 @@ describe('Ordering Real - I/O Outside Advisory Lock (X3)', () => {
 
   const tenantId = `tenant-io-lock-${Date.now()}`;
 
-  const sessionService: SessionServicePort & {
-    getSession?: (t: string, s: string) => Promise<any>;
-  } = {
+  const sessionService: SessionServicePort = {
     closeSession: async () => {},
     getSession: async (t, s) => ({
       sessionId: s,
       tenantId: t,
       tableId: 'table-io-1',
       status: 'active',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
     }),
   };
 

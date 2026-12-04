@@ -37,15 +37,15 @@ describe('Ordering Real - Paid Session, Advisory Lock Concurrency & Retries (U4)
     },
   };
 
-  const sessionService: SessionServicePort & {
-    getSession?: (t: string, s: string) => Promise<any>;
-  } = {
+  const sessionService: SessionServicePort = {
     closeSession: async () => {},
     getSession: async (t, s) => ({
       sessionId: s,
       tenantId: t,
       tableId: s.includes('race') ? 'table-race' : s.includes('retry') ? 'table-retry' : s.includes('paid') ? 'table-paid' : 'table-1',
       status: 'active',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
     }),
   };
 
@@ -190,7 +190,9 @@ describe('Ordering Real - Paid Session, Advisory Lock Concurrency & Retries (U4)
         sessionId,
         tableId,
         method: 'CASH',
-        recordedBy: 'staff-concurrent',
+        recordedBy: 'admin-concurrent',
+        role: 'admin',
+        closePendingOrders: true,
       }),
     ]);
 
@@ -285,22 +287,26 @@ describe('Ordering Real - Paid Session, Advisory Lock Concurrency & Retries (U4)
       7200
     );
 
-    await orderUseCases.confirmOrder.execute({
+    const retryOrder = await orderUseCases.confirmOrder.execute({
       tenantId,
       sessionId,
       tableId,
     });
+    await prisma.order.update({
+      where: { id: retryOrder.id },
+      data: { status: 'DELIVERED', kitchenStatus: 'DELIVERED' },
+    });
 
     // Simulamos fallo en closeSession en el 1er intento
     let failCloseSession = true;
-    const flakeySessionService: SessionServicePort & {
-      getSession: (t: string, s: string) => Promise<any>;
-    } = {
+    const flakeySessionService: SessionServicePort = {
       getSession: async (t, s) => ({
         sessionId: s,
         tenantId: t,
         tableId,
         status: failCloseSession ? 'active' : 'closed',
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
       }),
       closeSession: async () => {
         if (failCloseSession) {
@@ -398,10 +404,14 @@ describe('Ordering Real - Paid Session, Advisory Lock Concurrency & Retries (U4)
       7200
     );
 
-    await orderUseCases.confirmOrder.execute({
+    const retryOrder = await orderUseCases.confirmOrder.execute({
       tenantId,
       sessionId,
       tableId,
+    });
+    await prisma.order.update({
+      where: { id: retryOrder.id },
+      data: { status: 'DELIVERED', kitchenStatus: 'DELIVERED' },
     });
 
     // 2. Preparar sesión y barrera determinista para addCartItem
@@ -416,9 +426,7 @@ describe('Ordering Real - Paid Session, Advisory Lock Concurrency & Retries (U4)
     });
 
     let hookActive = true;
-    const coordinatingSessionService: SessionServicePort & {
-      getSession: (t: string, s: string) => Promise<any>;
-    } = {
+    const coordinatingSessionService: SessionServicePort = {
       closeSession: async () => {},
       getSession: async (t, s) => {
         if (s === sessionId && hookActive) {
@@ -431,6 +439,8 @@ describe('Ordering Real - Paid Session, Advisory Lock Concurrency & Retries (U4)
           tenantId: t,
           tableId,
           status: 'active',
+          createdAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
         };
       },
     };
@@ -498,10 +508,14 @@ describe('Ordering Real - Paid Session, Advisory Lock Concurrency & Retries (U4)
       7200
     );
 
-    await orderUseCases.confirmOrder.execute({
+    const retryOrder = await orderUseCases.confirmOrder.execute({
       tenantId,
       sessionId,
       tableId,
+    });
+    await prisma.order.update({
+      where: { id: retryOrder.id },
+      data: { status: 'DELIVERED', kitchenStatus: 'DELIVERED' },
     });
 
     // 2. Publisher flakey: falla la primera vez tras cerrar sesión

@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { BillDTO, PaymentMethod, TableSessionDTO, TableDTO } from '@packages/shared-types';
+import { BillDTO, PaymentMethod, TableSessionDTO, TableDTO, PendingOrderSummaryDTO, formatCOP } from '@packages/shared-types';
 import {
   BentoCard,
   KpiValue,
   ModalConfirm,
   Skeleton,
+  ORDER_STATUS_LABELS,
   formatOrderNumber,
   getTableDisplayName,
   PAYMENT_METHOD_LABELS,
@@ -83,10 +84,10 @@ export function ActiveTablesGrid({
               padding: '16px',
               minHeight: '44px',
               border: isSelected
-                ? '2px solid var(--bento-tinta)'
+                ? '2px solid var(--bento-primary)'
                 : '1px solid var(--bento-border)',
               backgroundColor: isSelected
-                ? 'var(--bento-hueso)'
+                ? 'var(--bento-page-bg)'
                 : 'var(--bento-card-bg)',
             }}
           >
@@ -136,20 +137,66 @@ export interface BillSummaryCardProps {
   tables?: TableDTO[];
   error?: string;
   onRetry?: () => void;
+  pendingOrders?: PendingOrderSummaryDTO[];
+  canOverridePendingOrders?: boolean;
+  onOverridePendingOrders?: () => void | Promise<void>;
+  isSubmitting?: boolean;
 }
 
-export function BillSummaryCard({ bill, tables, error, onRetry }: BillSummaryCardProps) {
+const PENDING_STATUS_LABELS: Record<string, string> = {
+  PLACED: 'Por preparar',
+  IN_KITCHEN: 'En preparación',
+  READY: 'Listo para entregar',
+  DELIVERED: 'Entregado',
+  CANCELLED: 'Cancelado',
+};
+
+function formatPendingOrderStatus(status?: string | null): string {
+  if (!status) return '';
+  return PENDING_STATUS_LABELS[status] || ORDER_STATUS_LABELS[status] || status;
+}
+
+export function BillSummaryCard({
+  bill,
+  tables,
+  error,
+  onRetry,
+  pendingOrders = [],
+  canOverridePendingOrders = false,
+  onOverridePendingOrders,
+  isSubmitting = false,
+}: BillSummaryCardProps) {
+  const [isOverrideConfirmOpen, setIsOverrideConfirmOpen] = useState(false);
+  const isOverrideSubmittingRef = React.useRef(false);
+
+  React.useEffect(() => {
+    setIsOverrideConfirmOpen(false);
+  }, [bill.sessionId]);
+
   const activeOrders = (bill.orders || []).filter((o) => o.status !== 'CANCELLED');
+  const isOrdersNotDelivered = error === 'ORDERS_NOT_DELIVERED' || pendingOrders.length > 0;
+
+  const handleOverrideApprove = async () => {
+    if (isOverrideSubmittingRef.current || isSubmitting) return;
+    isOverrideSubmittingRef.current = true;
+    setIsOverrideConfirmOpen(false);
+    try {
+      await onOverridePendingOrders?.();
+    } finally {
+      isOverrideSubmittingRef.current = false;
+    }
+  };
 
   return (
-    <BentoCard
-      style={{
-        padding: '20px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '16px',
-      }}
-    >
+    <>
+      <BentoCard
+        style={{
+          padding: '20px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '16px',
+        }}
+      >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h3
           style={{
@@ -175,62 +222,164 @@ export function BillSummaryCard({ bill, tables, error, onRetry }: BillSummaryCar
           </svg>
           Cuenta — {getTableDisplayName(bill.tableId, tables)}
         </h3>
-        <KpiValue label="Total a cobrar" value={`$${bill.total}`} tone="accent" />
+        <KpiValue label="Total a cobrar" value={formatCOP(bill.total)} tone="accent" />
       </div>
 
       {error && (
         <div
           role="alert"
+          data-testid={isOrdersNotDelivered ? 'pending-orders-alert' : 'payment-error-alert'}
           tabIndex={-1}
-          style={{
-            padding: '12px',
-            borderRadius: 'var(--bento-inner-radius)',
-            background: 'color-mix(in srgb, var(--bento-destructive) 10%, transparent)',
-            color: 'var(--bento-destructive)',
-            border: '1px solid var(--bento-destructive)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '8px',
-          }}
+          style={
+            isOrdersNotDelivered
+              ? {
+                  padding: '12px',
+                  borderRadius: 'var(--bento-inner-radius)',
+                  backgroundColor: 'var(--bento-card-bg-solid)',
+                  color: 'var(--bento-status-occupied-text)',
+                  border: '1px solid var(--bento-status-occupied-text)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                }
+              : {
+                  padding: '12px',
+                  borderRadius: 'var(--bento-inner-radius)',
+                  background: 'color-mix(in srgb, var(--bento-destructive) 10%, transparent)',
+                  color: 'var(--bento-destructive)',
+                  border: '1px solid var(--bento-destructive)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                }
+          }
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <svg
-              aria-hidden="true"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <circle cx="12" cy="12" r="10" />
-              <line x1="12" y1="8" x2="12" y2="12" />
-              <line x1="12" y1="16" x2="12.01" y2="16" />
-            </svg>
-            <span style={{ fontFamily: 'var(--bento-font-body)' }}>
-              {error === 'SESSION_CLOSE_FAILED' ? 'Error al cerrar la sesión en el servidor' : error}
-            </span>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <svg
+                aria-hidden="true"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+              <span
+                style={{
+                  fontFamily: 'var(--bento-font-body)',
+                  fontWeight: 600,
+                  color: isOrdersNotDelivered ? 'var(--bento-status-occupied-text)' : undefined,
+                }}
+              >
+                {error === 'SESSION_CLOSE_FAILED'
+                  ? 'Error al cerrar la sesión en el servidor'
+                  : error === 'BILL_EMPTY'
+                  ? 'La mesa no tiene pedidos registrados para cobrar'
+                  : error === 'SESSION_NOT_FOUND'
+                  ? 'La sesión no existe o ya fue cerrada'
+                  : error === 'BILL_NOT_FOUND'
+                  ? 'No se encontró cuenta para esta sesión'
+                  : error === 'ORDERS_NOT_DELIVERED'
+                  ? 'Hay pedidos pendientes de entregar en cocina o bar.'
+                  : error}
+              </span>
+            </div>
+            {onRetry && !isOrdersNotDelivered && (
+              <button
+                type="button"
+                onClick={onRetry}
+                style={{
+                  minHeight: '44px',
+                  minWidth: '44px',
+                  padding: '0 16px',
+                  borderRadius: 'var(--bento-pill-radius)',
+                  background: 'var(--bento-destructive)',
+                  color: 'var(--bento-card-bg-solid)',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontFamily: 'var(--bento-font-body)',
+                  fontWeight: 600,
+                }}
+              >
+                {error === 'SESSION_CLOSE_FAILED' ? 'Reintentar cierre' : 'Reintentar'}
+              </button>
+            )}
           </div>
-          {onRetry && (
-            <button
-              type="button"
-              onClick={onRetry}
+
+          {isOrdersNotDelivered && pendingOrders.length > 0 && (
+            <ul
               style={{
-                minHeight: '44px',
-                minWidth: '44px',
-                padding: '0 16px',
-                borderRadius: 'var(--bento-pill-radius)',
-                background: 'var(--bento-destructive)',
-                color: 'var(--bento-papel)',
-                border: 'none',
-                cursor: 'pointer',
+                margin: 0,
+                paddingLeft: '24px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '4px',
                 fontFamily: 'var(--bento-font-body)',
-                fontWeight: 600,
+                fontSize: '0.875rem',
+                color: 'var(--bento-status-occupied-text)',
               }}
             >
-              Reintentar cierre
-            </button>
+              {pendingOrders.map((po) => {
+                const subStatuses: string[] = [];
+                if (po.kitchenStatus) {
+                  subStatuses.push(`Cocina: ${formatPendingOrderStatus(po.kitchenStatus)}`);
+                }
+                if (po.barStatus) {
+                  subStatuses.push(`Bar: ${formatPendingOrderStatus(po.barStatus)}`);
+                }
+                return (
+                  <li key={po.orderId}>
+                    <strong>{formatOrderNumber(po.orderId)}</strong> — {formatPendingOrderStatus(po.status)}
+                    {subStatuses.length > 0 ? ` (${subStatuses.join(' • ')})` : ''}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {isOrdersNotDelivered && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', marginTop: '4px' }}>
+              {canOverridePendingOrders && onOverridePendingOrders ? (
+                <button
+                  type="button"
+                  data-testid="override-pending-orders-btn"
+                  disabled={isSubmitting}
+                  aria-busy={isSubmitting ? 'true' : undefined}
+                  onClick={() => {
+                    if (!isSubmitting) setIsOverrideConfirmOpen(true);
+                  }}
+                  style={{
+                    minHeight: '44px',
+                    padding: '0 16px',
+                    borderRadius: 'var(--bento-pill-radius)',
+                    backgroundColor: 'var(--bento-card-bg-solid)',
+                    color: 'var(--bento-status-occupied-text)',
+                    border: '1px solid var(--bento-status-occupied-text)',
+                    cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                    fontFamily: 'var(--bento-font-body)',
+                    fontWeight: 600,
+                  }}
+                >
+                  Cobrar igual y cerrar pedidos
+                </button>
+              ) : (
+                <span
+                  style={{
+                    fontFamily: 'var(--bento-font-body)',
+                    fontSize: '0.875rem',
+                    fontWeight: 500,
+                    color: 'var(--bento-status-occupied-text)',
+                  }}
+                >
+                  Avisa a un administrador o encargado para cerrar estos pedidos
+                </span>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -245,7 +394,7 @@ export function BillSummaryCard({ bill, tables, error, onRetry }: BillSummaryCar
             }}
           >
             <div style={{ fontSize: '0.85rem', color: 'var(--bento-text-muted)', marginBottom: '4px', fontFamily: 'var(--bento-font-body)' }}>
-              {formatOrderNumber(order.id)} • Subtotal: ${order.total}
+              {formatOrderNumber(order.id)} • Subtotal: {formatCOP(order.total)}
             </div>
             {order.items.map((item) => (
               <div
@@ -261,13 +410,36 @@ export function BillSummaryCard({ bill, tables, error, onRetry }: BillSummaryCar
                   <span style={{ marginRight: '6px' }}>{item.quantity}x</span>
                   <span>{item.productName}</span>
                 </div>
-                <span style={{ fontVariantNumeric: 'tabular-nums' }}>${item.unitPrice * item.quantity}</span>
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatCOP(item.unitPrice * item.quantity)}</span>
               </div>
             ))}
           </div>
         ))}
       </div>
     </BentoCard>
+      {isOrdersNotDelivered && canOverridePendingOrders && onOverridePendingOrders && (
+        <ModalConfirm
+          open={isOverrideConfirmOpen && !isSubmitting}
+          title="Cobrar igual y cerrar pedidos"
+          current={{ label: 'Pedidos pendientes', value: String(pendingOrders.length) }}
+          proposed={{ label: 'Total a cobrar', value: formatCOP(bill.total) }}
+          impacts={[
+            {
+              label: 'Impacto',
+              value:
+                pendingOrders.length === 1
+                  ? 'La orden pendiente se cancelará y se cobrará igual'
+                  : `Las ${pendingOrders.length} órdenes pendientes se cancelarán y se cobrarán igual`,
+            },
+          ]}
+          approveLabel="Confirmar cobro"
+          rejectLabel="Cancelar"
+          onApprove={handleOverrideApprove}
+          onReject={() => setIsOverrideConfirmOpen(false)}
+          onClose={() => setIsOverrideConfirmOpen(false)}
+        />
+      )}
+    </>
   );
 }
 
@@ -283,7 +455,6 @@ export function PaymentMethodPicker({
   const options: { method: PaymentMethod; label: string }[] = [
     { method: 'CASH', label: PAYMENT_METHOD_LABELS.CASH || 'Efectivo' },
     { method: 'CARD', label: PAYMENT_METHOD_LABELS.CARD || 'Tarjeta' },
-    { method: 'OTHER', label: PAYMENT_METHOD_LABELS.OTHER || 'Otro' },
   ];
 
   return (
@@ -315,11 +486,11 @@ export function PaymentMethodPicker({
               gap: '8px',
               borderRadius: 'var(--bento-pill-radius)',
               border: isSelected
-                ? '2px solid var(--bento-tinta)'
+                ? '2px solid var(--bento-primary)'
                 : '1px solid var(--bento-border)',
               background: isSelected
-                ? 'var(--bento-hueso)'
-                : 'var(--bento-papel)',
+                ? 'var(--bento-page-bg)'
+                : 'var(--bento-card-bg-solid)',
               color: 'var(--bento-text)',
               cursor: 'pointer',
               fontFamily: 'var(--bento-font-body)',
@@ -414,10 +585,10 @@ export function ConfirmPaymentButton({
           borderRadius: 'var(--bento-pill-radius)',
           background: isButtonDisabled
             ? 'var(--bento-border)'
-            : 'var(--bento-tinta)',
+            : 'var(--bento-primary)',
           color: isButtonDisabled
             ? 'var(--bento-text-muted)'
-            : 'var(--bento-papel)',
+            : 'var(--bento-card-bg-solid)',
           border: 'none',
           fontFamily: 'var(--bento-font-body)',
           fontWeight: 600,
@@ -430,8 +601,8 @@ export function ConfirmPaymentButton({
       <ModalConfirm
         open={isConfirming && !isPending}
         title="Confirmar cobro"
-        current={{ label: 'Cuenta actual', value: `$${total}` }}
-        proposed={{ label: 'Total a cobrar', value: `$${total}` }}
+        current={{ label: 'Cuenta actual', value: formatCOP(total) }}
+        proposed={{ label: 'Total a cobrar', value: formatCOP(total) }}
         impacts={[
           { label: 'Método', value: PAYMENT_METHOD_LABELS[method || 'CASH'] || 'Efectivo' },
         ]}
@@ -450,6 +621,11 @@ export interface PaymentSuccessCardProps {
   amount: number;
   method: PaymentMethod;
   tables?: TableDTO[];
+  sessionId?: string;
+  invoiceStatus?: 'none' | 'pending' | 'issued' | 'error';
+  invoiceRef?: string;
+  invoiceError?: string;
+  onRetryInvoice?: () => void;
 }
 
 export function PaymentSuccessCard({
@@ -457,9 +633,14 @@ export function PaymentSuccessCard({
   amount,
   method,
   tables,
+  invoiceStatus,
+  invoiceRef,
+  invoiceError,
+  onRetryInvoice,
 }: PaymentSuccessCardProps) {
   return (
     <BentoCard
+      data-testid="payment-success-card"
       style={{
         padding: '20px',
         border: '1px solid var(--bento-success)',
@@ -486,8 +667,297 @@ export function PaymentSuccessCard({
         </span>
       </div>
       <div style={{ color: 'var(--bento-text-muted)', fontFamily: 'var(--bento-font-body)' }}>
-        {getTableDisplayName(tableId, tables)} • Total: ${amount} • Medio: {PAYMENT_METHOD_LABELS[method] || method}
+        {getTableDisplayName(tableId, tables)} • Total: {formatCOP(amount)} • Medio: {PAYMENT_METHOD_LABELS[method] || method}
       </div>
+      {invoiceStatus && invoiceStatus !== 'none' && (
+        <div
+          data-testid="invoice-status-section"
+          style={{
+            marginTop: '8px',
+            paddingTop: '8px',
+            borderTop: '1px solid var(--bento-border)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--bento-text)' }}>
+              Factura electrónica:
+            </span>
+            <span
+              data-testid="invoice-status-badge"
+              style={{
+                padding: '2px 8px',
+                borderRadius: 'var(--bento-pill-radius)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                backgroundColor:
+                  invoiceStatus === 'issued'
+                    ? 'var(--bento-status-available)'
+                    : invoiceStatus === 'pending'
+                    ? 'var(--bento-note-general-bg)'
+                    : 'var(--bento-note-item-bg)',
+                color:
+                  invoiceStatus === 'issued'
+                    ? 'var(--bento-status-available-text)'
+                    : invoiceStatus === 'pending'
+                    ? 'var(--bento-status-reserved-text)'
+                    : 'var(--bento-status-occupied-text)',
+                border: '1px solid var(--bento-border)',
+              }}
+            >
+              {invoiceStatus === 'issued'
+                ? `Emitida ${invoiceRef ? `(Ref: ${invoiceRef})` : ''}`
+                : invoiceStatus === 'pending'
+                ? 'Pendiente de emisión'
+                : `Error ${invoiceError ? `(${invoiceError})` : ''}`}
+            </span>
+          </div>
+          {(invoiceStatus === 'pending' || invoiceStatus === 'error') && onRetryInvoice && (
+            <button
+              type="button"
+              data-testid="retry-invoice-btn"
+              onClick={onRetryInvoice}
+              style={{
+                padding: '4px 12px',
+                borderRadius: 'var(--bento-pill-radius)',
+                border: '1px solid var(--bento-border)',
+                backgroundColor: 'var(--bento-card-bg-solid)',
+                color: 'var(--bento-text)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Reintentar factura
+            </button>
+          )}
+        </div>
+      )}
     </BentoCard>
   );
 }
+
+export interface ReleaseTableModalProps {
+  open: boolean;
+  tableName: string;
+  pendingAmount: number;
+  loading?: boolean;
+  error?: string | null;
+  onConfirm: () => void;
+  onClose: () => void;
+  onRetry?: () => void;
+}
+
+export function ReleaseTableModal({
+  open,
+  tableName,
+  pendingAmount,
+  loading = false,
+  error = null,
+  onConfirm,
+  onClose,
+  onRetry,
+}: ReleaseTableModalProps) {
+  if (!open) return null;
+
+  const hasPending = pendingAmount > 0;
+
+  return (
+    <div
+      data-testid="modal-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !loading) onClose();
+      }}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '16px',
+        background: 'color-mix(in srgb, var(--bento-page-bg) 70%, transparent)',
+        zIndex: 1000,
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="release-table-dialog-title"
+        data-component="modal-confirm"
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && !loading) {
+            e.stopPropagation();
+            onClose();
+          }
+        }}
+        style={{
+          width: '100%',
+          maxWidth: '480px',
+          background: 'var(--bento-card-bg-solid)',
+          color: 'var(--bento-text)',
+          borderRadius: 'var(--bento-card-radius)',
+          border: '1px solid var(--bento-border)',
+          boxShadow: 'var(--bento-card-shadow)',
+          padding: '24px',
+          fontFamily: 'var(--bento-font-body)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '16px',
+        }}
+      >
+        <h2
+          id="release-table-dialog-title"
+          style={{ margin: 0, fontSize: '20px', fontFamily: 'var(--bento-font-heading)' }}
+        >
+          Liberar mesa
+        </h2>
+
+        {hasPending ? (
+          <div
+            role="alert"
+            tabIndex={-1}
+            style={{
+              padding: '14px',
+              borderRadius: 'var(--bento-inner-radius)',
+              background: 'color-mix(in srgb, var(--bento-destructive) 10%, transparent)',
+              color: 'var(--bento-destructive)',
+              border: '1px solid var(--bento-destructive)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700 }}>
+              <svg
+                aria-hidden="true"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+              <span>Acción bloqueada</span>
+            </div>
+            <span style={{ fontSize: '0.9rem' }}>
+              La mesa tiene un consumo pendiente de {formatCOP(pendingAmount)} sin cobrar. No es posible liberar la mesa hasta liquidar la cuenta.
+            </span>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <p style={{ margin: 0, color: 'var(--bento-text)' }}>
+              La mesa <strong>{tableName}</strong> está al día y no tiene consumos pendientes.
+            </p>
+            <p style={{ margin: 0, color: 'var(--bento-text-muted)', fontSize: '0.9rem' }}>
+              ¿Confirmas que deseas cerrar la sesión y liberar la mesa?
+            </p>
+          </div>
+        )}
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', borderTop: '1px solid var(--bento-border)', paddingTop: '12px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}>
+            <span style={{ color: 'var(--bento-text-muted)' }}>Mesa</span>
+            <span style={{ fontWeight: 600 }}>{tableName}</span>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}>
+            <span style={{ color: 'var(--bento-text-muted)' }}>Saldo pendiente</span>
+            <span style={{ fontWeight: 700, color: hasPending ? 'var(--bento-destructive)' : 'var(--bento-success)' }}>
+              {formatCOP(pendingAmount)}
+            </span>
+          </div>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            tabIndex={-1}
+            style={{
+              padding: '12px',
+              borderRadius: 'var(--bento-inner-radius)',
+              background: 'color-mix(in srgb, var(--bento-destructive) 10%, transparent)',
+              color: 'var(--bento-destructive)',
+              border: '1px solid var(--bento-destructive)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+            }}
+          >
+            <span>{error === 'SESSION_CLOSE_FAILED' ? 'Error al cerrar la sesión en el servidor' : error}</span>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                style={{
+                  minHeight: '36px',
+                  padding: '0 12px',
+                  borderRadius: 'var(--bento-pill-radius)',
+                  background: 'var(--bento-destructive)',
+                  color: 'var(--bento-card-bg-solid)',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                }}
+              >
+                Reintentar cierre
+              </button>
+            )}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: '8px' }}>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={loading}
+            style={{
+              minHeight: '44px',
+              padding: '0 20px',
+              borderRadius: 'var(--bento-pill-radius)',
+              fontFamily: 'var(--bento-font-body)',
+              fontSize: '14px',
+              fontWeight: 600,
+              cursor: loading ? 'not-allowed' : 'pointer',
+              background: 'transparent',
+              color: 'var(--bento-destructive)',
+              border: '1px solid transparent',
+            }}
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={hasPending || loading}
+            onClick={hasPending ? undefined : onConfirm}
+            title={hasPending ? 'Acción bloqueada: saldo pendiente sin cobrar' : 'Confirmar liberación'}
+            style={{
+              minHeight: '44px',
+              padding: '0 20px',
+              borderRadius: 'var(--bento-pill-radius)',
+              fontFamily: 'var(--bento-font-body)',
+              fontSize: '14px',
+              fontWeight: 600,
+              cursor: (hasPending || loading) ? 'not-allowed' : 'pointer',
+              background: hasPending ? 'var(--bento-border)' : 'var(--bento-primary)',
+              color: hasPending ? 'var(--bento-text-muted)' : 'var(--bento-card-bg-solid)',
+              border: 'none',
+              opacity: hasPending ? 0.6 : 1,
+            }}
+          >
+            {loading ? 'Liberando...' : 'Confirmar liberación'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+

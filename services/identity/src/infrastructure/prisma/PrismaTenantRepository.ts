@@ -12,6 +12,9 @@ export class PrismaTenantRepository implements TenantRepository {
       name: t.name,
       slug: t.slug,
       status: t.status,
+      operatingMode: (t.operatingMode as any) || 'hybrid',
+      estimatedPrepMinutes: t.estimatedPrepMinutes ?? 18,
+      invoiceMode: (t.invoiceMode as any) || 'simple',
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
     };
@@ -25,6 +28,9 @@ export class PrismaTenantRepository implements TenantRepository {
       name: t.name,
       slug: t.slug,
       status: t.status,
+      operatingMode: (t.operatingMode as any) || 'hybrid',
+      estimatedPrepMinutes: t.estimatedPrepMinutes ?? 18,
+      invoiceMode: (t.invoiceMode as any) || 'simple',
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
     };
@@ -37,12 +43,18 @@ export class PrismaTenantRepository implements TenantRepository {
         name: tenant.name,
         slug: tenant.slug,
         status: tenant.status as any,
+        operatingMode: tenant.operatingMode ?? 'hybrid',
+        estimatedPrepMinutes: tenant.estimatedPrepMinutes ?? 18,
+        invoiceMode: tenant.invoiceMode ?? 'simple',
       },
       create: {
         id: tenant.id,
         name: tenant.name,
         slug: tenant.slug,
         status: tenant.status as any,
+        operatingMode: tenant.operatingMode ?? 'hybrid',
+        estimatedPrepMinutes: tenant.estimatedPrepMinutes ?? 18,
+        invoiceMode: tenant.invoiceMode ?? 'simple',
       },
     });
     return {
@@ -50,6 +62,42 @@ export class PrismaTenantRepository implements TenantRepository {
       name: t.name,
       slug: t.slug,
       status: t.status,
+      operatingMode: t.operatingMode as any,
+      estimatedPrepMinutes: t.estimatedPrepMinutes,
+      invoiceMode: (t.invoiceMode as any) || 'simple',
+      createdAt: t.createdAt,
+      updatedAt: t.updatedAt,
+    };
+  }
+
+  async updateSettings(
+    id: string,
+    settings: { operatingMode?: string; estimatedPrepMinutes?: number; invoiceMode?: string }
+  ): Promise<TenantDTO> {
+    const data: any = {};
+    if (settings.operatingMode !== undefined) {
+      data.operatingMode = settings.operatingMode;
+    }
+    if (settings.estimatedPrepMinutes !== undefined) {
+      data.estimatedPrepMinutes = settings.estimatedPrepMinutes;
+    }
+    if (settings.invoiceMode !== undefined) {
+      data.invoiceMode = settings.invoiceMode;
+    }
+
+    const t = await this.prisma.tenant.update({
+      where: { id },
+      data,
+    });
+
+    return {
+      id: t.id,
+      name: t.name,
+      slug: t.slug,
+      status: t.status,
+      operatingMode: t.operatingMode as any,
+      estimatedPrepMinutes: t.estimatedPrepMinutes,
+      invoiceMode: (t.invoiceMode as any) || 'simple',
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
     };

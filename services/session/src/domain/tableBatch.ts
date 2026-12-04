@@ -4,7 +4,15 @@ export const MAX_BATCH_SIZE = 50;
 export const MAX_TABLES_PER_TENANT = 500;
 export const MAX_LABEL_LENGTH = 40;
 
-const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F-\u009F]/;
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if ((code >= 0 && code <= 0x1f) || (code >= 0x7f && code <= 0x9f)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export interface NormalizedTableLabel {
   label: string;
@@ -16,10 +24,27 @@ export interface TableUpdateItem {
   label?: string;
   labelKey?: string;
   status?: 'active' | 'inactive';
+  zoneId?: string;
+  capacity?: number;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function parseTableStatusInput(raw: unknown): 'active' | 'inactive' | null {
+  if (typeof raw !== 'string') return null;
+  const upper = raw.trim().toUpperCase();
+  if (upper === 'ACTIVE' || upper === 'AVAILABLE') return 'active';
+  if (upper === 'INACTIVE' || upper === 'DISABLED') return 'inactive';
+  return null;
+}
+
+export function parseTableCapacityInput(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw <= 0) {
+    throw new DomainError('VALIDATION_ERROR', 'La capacidad debe ser un entero positivo');
+  }
+  return raw;
 }
 
 export function normalizeTableLabel(raw: unknown): NormalizedTableLabel {
@@ -27,7 +52,7 @@ export function normalizeTableLabel(raw: unknown): NormalizedTableLabel {
     throw new DomainError('VALIDATION_ERROR', 'Table label must be a string');
   }
 
-  if (CONTROL_CHAR_REGEX.test(raw)) {
+  if (hasControlChars(raw)) {
     throw new DomainError(
       'VALIDATION_ERROR',
       'Table label must not contain control characters'
@@ -43,7 +68,7 @@ export function normalizeTableLabel(raw: unknown): NormalizedTableLabel {
     );
   }
 
-  if (CONTROL_CHAR_REGEX.test(label)) {
+  if (hasControlChars(label)) {
     throw new DomainError(
       'VALIDATION_ERROR',
       'Table label must not contain control characters'
@@ -59,6 +84,9 @@ export function normalizeTableLabel(raw: unknown): NormalizedTableLabel {
 export function parseCreateBatchInput(body: unknown): {
   items: NormalizedTableLabel[];
   labels: string[];
+  zoneId: string;
+  capacity?: number;
+  status?: 'active' | 'inactive';
 } {
   if (!isPlainObject(body)) {
     throw new DomainError('VALIDATION_ERROR', 'Request body must be a JSON object');
@@ -75,17 +103,36 @@ export function parseCreateBatchInput(body: unknown): {
     );
   }
 
+  if (typeof body.zoneId !== 'string' || body.zoneId.trim().length === 0) {
+    throw new DomainError('VALIDATION_ERROR', 'El zoneId es obligatorio');
+  }
+  const zoneId = body.zoneId.trim();
+
+  let capacity: number | undefined;
+  if (body.capacity !== undefined) {
+    capacity = parseTableCapacityInput(body.capacity);
+  }
+
+  let status: 'active' | 'inactive' | undefined;
+  if (body.status !== undefined) {
+    const parsedStatus = parseTableStatusInput(body.status);
+    if (!parsedStatus) {
+      throw new DomainError('VALIDATION_ERROR', 'Estado de mesa inválido');
+    }
+    status = parsedStatus;
+  }
+
   let rawLabels: unknown[];
 
   if (hasPrefixProps) {
-    if (typeof body.prefix !== 'string' || CONTROL_CHAR_REGEX.test(body.prefix)) {
+    if (typeof body.prefix !== 'string' || hasControlChars(body.prefix)) {
       throw new DomainError('VALIDATION_ERROR', 'prefix must be a non-empty string without control characters');
     }
     const prefixTrimmed = body.prefix.trim().normalize('NFC');
     if (
       prefixTrimmed.length < 1 ||
       prefixTrimmed.length > MAX_LABEL_LENGTH ||
-      CONTROL_CHAR_REGEX.test(prefixTrimmed)
+      hasControlChars(prefixTrimmed)
     ) {
       throw new DomainError(
         'VALIDATION_ERROR',
@@ -156,6 +203,9 @@ export function parseCreateBatchInput(body: unknown): {
   return {
     items,
     labels: items.map((item) => item.label),
+    zoneId,
+    ...(capacity !== undefined ? { capacity } : {}),
+    ...(status !== undefined ? { status } : {}),
   };
 }
 
@@ -193,11 +243,13 @@ export function parseUpdateBatchInput(body: unknown): { updates: TableUpdateItem
 
     const hasLabel = rawItem.label !== undefined;
     const hasStatus = rawItem.status !== undefined;
+    const hasZoneId = rawItem.zoneId !== undefined;
+    const hasCapacity = rawItem.capacity !== undefined;
 
-    if (!hasLabel && !hasStatus) {
+    if (!hasLabel && !hasStatus && !hasZoneId && !hasCapacity) {
       throw new DomainError(
         'VALIDATION_ERROR',
-        `Update for table ${tableId} must include label or status`
+        `Update for table ${tableId} must include label, status, zoneId, or capacity`
       );
     }
 
@@ -215,13 +267,28 @@ export function parseUpdateBatchInput(body: unknown): { updates: TableUpdateItem
     }
 
     if (hasStatus) {
-      if (rawItem.status !== 'active' && rawItem.status !== 'inactive') {
+      const normalizedStatus = parseTableStatusInput(rawItem.status);
+      if (!normalizedStatus) {
         throw new DomainError(
           'VALIDATION_ERROR',
-          'status must be either "active" or "inactive"'
+          'status must be active/AVAILABLE or inactive/DISABLED'
         );
       }
-      parsed.status = rawItem.status;
+      parsed.status = normalizedStatus;
+    }
+
+    if (hasZoneId) {
+      if (rawItem.zoneId === null || rawItem.zoneId === '') {
+        parsed.zoneId = '';
+      } else if (typeof rawItem.zoneId === 'string' && rawItem.zoneId.trim().length > 0) {
+        parsed.zoneId = rawItem.zoneId.trim();
+      } else {
+        throw new DomainError('VALIDATION_ERROR', 'zoneId must be a valid string or empty');
+      }
+    }
+
+    if (hasCapacity) {
+      parsed.capacity = parseTableCapacityInput(rawItem.capacity);
     }
 
     updates.push(parsed);

@@ -1,6 +1,7 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import type { ZoneDTO } from '@packages/shared-types';
 import { EditTableModal } from '../src/components/mesas/EditTableModal';
 import { BatchEditModal } from '../src/components/mesas/BatchEditModal';
 import * as tablesApi from '../src/lib/tablesApi';
@@ -17,10 +18,18 @@ const mockedUpdateTablesBatch = tablesApi.updateTablesBatch as jest.MockedFuncti
   typeof tablesApi.updateTablesBatch
 >;
 
+const sampleZones: ZoneDTO[] = [
+  { id: 'zone-salon', tenantId: 't-1', name: 'Salón Principal', sortOrder: 1 },
+  { id: 'zone-terraza', tenantId: 't-1', name: 'Terraza', sortOrder: 2 },
+];
+
 const baseTable: TableItem = {
   tableId: 'tbl-1',
   label: 'Mesa 1',
-  status: 'active',
+  status: 'AVAILABLE',
+  lifecycle: 'active',
+  zoneId: 'zone-salon',
+  capacity: 4,
   createdAt: '2026-10-27T10:00:00Z',
 };
 
@@ -28,18 +37,24 @@ const batchTables: TableItem[] = [
   {
     tableId: 'tbl-1',
     label: 'Mesa 1',
-    status: 'active',
+    status: 'AVAILABLE',
+    lifecycle: 'active',
+    zoneId: 'zone-salon',
+    capacity: 4,
     createdAt: '2026-10-27T10:00:00Z',
   },
   {
     tableId: 'tbl-2',
     label: 'Mesa 2',
-    status: 'active',
+    status: 'AVAILABLE',
+    lifecycle: 'active',
+    zoneId: 'zone-salon',
+    capacity: 2,
     createdAt: '2026-10-27T10:01:00Z',
   },
 ];
 
-describe('U7: EditTableModal y BatchEditModal', () => {
+describe('U7 + U9: EditTableModal y BatchEditModal (Suite + Q4)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -47,22 +62,25 @@ describe('U7: EditTableModal y BatchEditModal', () => {
   describe('EditTableModal', () => {
     test('no renderiza nada cuando table es null', () => {
       const { container } = render(
-        <EditTableModal table={null} onClose={jest.fn()} onSuccess={jest.fn()} />
+        <EditTableModal table={null} zones={sampleZones} onClose={jest.fn()} onSuccess={jest.fn()} />
       );
       expect(container).toBeEmptyDOMElement();
     });
 
-    test('renderiza diálogo accesible con label y estado actual y cierra con Escape o Cancelar sin llamar a la API', () => {
+    test('renderiza diálogo accesible con label, capacidad, zona y estado actual y cierra con Escape o Cancelar sin llamar a la API', () => {
       const onClose = jest.fn();
       render(
-        <EditTableModal table={baseTable} onClose={onClose} onSuccess={jest.fn()} />
+        <EditTableModal table={baseTable} zones={sampleZones} onClose={onClose} onSuccess={jest.fn()} />
       );
 
       const dialog = screen.getByRole('dialog');
       expect(dialog).toHaveAttribute('aria-modal', 'true');
+      expect(within(dialog).getByText('Editar Mesa 1')).toBeInTheDocument();
 
       const labelInput = screen.getByLabelText(/Nombre de la mesa/i) as HTMLInputElement;
       expect(labelInput.value).toBe('Mesa 1');
+      const capacityInput = screen.getByLabelText(/Capacidad \(Puestos\)/i) as HTMLInputElement;
+      expect(capacityInput.value).toBe('4');
 
       fireEvent.keyDown(dialog, { key: 'Escape', code: 'Escape' });
       expect(onClose).toHaveBeenCalledTimes(1);
@@ -73,13 +91,14 @@ describe('U7: EditTableModal y BatchEditModal', () => {
       expect(mockedUpdateTable).not.toHaveBeenCalled();
     });
 
-    test('valida label vacío o mayor a 40 caracteres antes de enviar', async () => {
+    test('valida label vacío, mayor a 40 caracteres o capacidad inválida antes de enviar', async () => {
       const onSuccess = jest.fn();
       render(
-        <EditTableModal table={baseTable} onClose={jest.fn()} onSuccess={onSuccess} />
+        <EditTableModal table={baseTable} zones={sampleZones} onClose={jest.fn()} onSuccess={onSuccess} />
       );
 
       const labelInput = screen.getByLabelText(/Nombre de la mesa/i);
+      const capacityInput = screen.getByLabelText(/Capacidad \(Puestos\)/i);
       const submitBtn = screen.getByRole('button', { name: /Guardar/i });
 
       fireEvent.change(labelInput, { target: { value: '   ' } });
@@ -91,13 +110,22 @@ describe('U7: EditTableModal y BatchEditModal', () => {
       fireEvent.change(labelInput, { target: { value: 'A'.repeat(41) } });
       fireEvent.click(submitBtn);
       expect(mockedUpdateTable).not.toHaveBeenCalled();
+
+      fireEvent.change(labelInput, { target: { value: 'Mesa 1' } });
+      fireEvent.change(capacityInput, { target: { value: '0' } });
+      fireEvent.click(submitBtn);
+      expect(mockedUpdateTable).not.toHaveBeenCalled();
+      expect(await screen.findByRole('alert')).toHaveTextContent(/capacidad/i);
     });
 
-    test('edita label y status enviando PATCH /v1/tables/:id e invoca onSuccess y onClose', async () => {
+    test('edita label, capacidad, zona y status Q4 enviando PATCH /v1/tables/:id e invoca onSuccess y onClose', async () => {
       const updatedTable: TableItem = {
         ...baseTable,
         label: 'Mesa VIP',
-        status: 'inactive',
+        capacity: 6,
+        zoneId: 'zone-terraza',
+        status: 'DISABLED',
+        lifecycle: 'inactive',
       };
       mockedUpdateTable.mockResolvedValueOnce(updatedTable);
 
@@ -105,11 +133,17 @@ describe('U7: EditTableModal y BatchEditModal', () => {
       const onSuccess = jest.fn();
 
       render(
-        <EditTableModal table={baseTable} onClose={onClose} onSuccess={onSuccess} />
+        <EditTableModal table={baseTable} zones={sampleZones} onClose={onClose} onSuccess={onSuccess} />
       );
 
       const labelInput = screen.getByLabelText(/Nombre de la mesa/i);
       fireEvent.change(labelInput, { target: { value: '  Mesa VIP  ' } });
+
+      const capacityInput = screen.getByLabelText(/Capacidad \(Puestos\)/i);
+      fireEvent.change(capacityInput, { target: { value: '6' } });
+
+      const zoneSelect = screen.getByLabelText(/Zona/i);
+      fireEvent.change(zoneSelect, { target: { value: 'zone-terraza' } });
 
       const inactiveOption = screen.getByRole('button', { name: /Deshabilitada \(Inactiva\)/i });
       fireEvent.click(inactiveOption);
@@ -120,7 +154,9 @@ describe('U7: EditTableModal y BatchEditModal', () => {
       await waitFor(() => {
         expect(mockedUpdateTable).toHaveBeenCalledWith('tbl-1', {
           label: 'Mesa VIP',
-          status: 'inactive',
+          capacity: 6,
+          zoneId: 'zone-terraza',
+          status: 'DISABLED',
         });
       });
 
@@ -141,7 +177,7 @@ describe('U7: EditTableModal y BatchEditModal', () => {
       const onSuccess = jest.fn();
 
       render(
-        <EditTableModal table={baseTable} onClose={onClose} onSuccess={onSuccess} />
+        <EditTableModal table={baseTable} zones={sampleZones} onClose={onClose} onSuccess={onSuccess} />
       );
 
       const labelInput = screen.getByLabelText(/Nombre de la mesa/i);
@@ -162,6 +198,7 @@ describe('U7: EditTableModal y BatchEditModal', () => {
         <BatchEditModal
           open={false}
           tables={batchTables}
+          zones={sampleZones}
           onClose={jest.fn()}
           onSuccess={jest.fn()}
         />
@@ -172,6 +209,7 @@ describe('U7: EditTableModal y BatchEditModal', () => {
         <BatchEditModal
           open={true}
           tables={[]}
+          zones={sampleZones}
           onClose={jest.fn()}
           onSuccess={jest.fn()}
         />
@@ -179,7 +217,7 @@ describe('U7: EditTableModal y BatchEditModal', () => {
       expect(container).toBeEmptyDOMElement();
     });
 
-    test('permite swap A <-> B entre dos mesas seleccionadas y envía updateTablesBatch', async () => {
+    test('permite swap A <-> B entre dos mesas seleccionadas y envía updateTablesBatch con status AVAILABLE', async () => {
       const updatedTables: TableItem[] = [
         { ...batchTables[0], label: 'Mesa 2' },
         { ...batchTables[1], label: 'Mesa 1' },
@@ -193,6 +231,7 @@ describe('U7: EditTableModal y BatchEditModal', () => {
         <BatchEditModal
           open={true}
           tables={batchTables}
+          zones={sampleZones}
           onClose={onClose}
           onSuccess={onSuccess}
         />
@@ -214,8 +253,8 @@ describe('U7: EditTableModal y BatchEditModal', () => {
 
       await waitFor(() => {
         expect(mockedUpdateTablesBatch).toHaveBeenCalledWith([
-          { tableId: 'tbl-1', label: 'Mesa 2', status: 'active' },
-          { tableId: 'tbl-2', label: 'Mesa 1', status: 'active' },
+          { tableId: 'tbl-1', label: 'Mesa 2', status: 'AVAILABLE' },
+          { tableId: 'tbl-2', label: 'Mesa 1', status: 'AVAILABLE' },
         ]);
       });
 
@@ -225,10 +264,10 @@ describe('U7: EditTableModal y BatchEditModal', () => {
       });
     });
 
-    test('aplica renombrado por patrón (Prefijo + Número inicial) y cambio de estado global a las seleccionadas', async () => {
+    test('aplica renombrado por patrón, estado global DISABLED y zona global a las seleccionadas', async () => {
       const updatedTables: TableItem[] = [
-        { ...batchTables[0], label: 'Terraza 10', status: 'inactive' },
-        { ...batchTables[1], label: 'Terraza 11', status: 'inactive' },
+        { ...batchTables[0], label: 'Terraza 10', status: 'DISABLED', lifecycle: 'inactive', zoneId: 'zone-terraza' },
+        { ...batchTables[1], label: 'Terraza 11', status: 'DISABLED', lifecycle: 'inactive', zoneId: 'zone-terraza' },
       ];
       mockedUpdateTablesBatch.mockResolvedValueOnce({ tables: updatedTables });
 
@@ -239,6 +278,7 @@ describe('U7: EditTableModal y BatchEditModal', () => {
         <BatchEditModal
           open={true}
           tables={batchTables}
+          zones={sampleZones}
           initialMode="rename"
           onClose={onClose}
           onSuccess={onSuccess}
@@ -258,18 +298,22 @@ describe('U7: EditTableModal y BatchEditModal', () => {
       expect(input1.value).toBe('Terraza 10');
       expect(input2.value).toBe('Terraza 11');
 
-      // Acción rápida global para cambiar estado a 'inactive'
+      // Acción rápida global para cambiar estado a 'DISABLED' y zona a Terraza
       const globalInactiveBtn = screen.getByRole('button', {
         name: /Marcar todas como Deshabilitadas/i,
       });
       fireEvent.click(globalInactiveBtn);
 
+      fireEvent.change(screen.getByLabelText(/Zona para todas/i), {
+        target: { value: 'zone-terraza' },
+      });
+
       fireEvent.click(screen.getByRole('button', { name: /Guardar cambios/i }));
 
       await waitFor(() => {
         expect(mockedUpdateTablesBatch).toHaveBeenCalledWith([
-          { tableId: 'tbl-1', label: 'Terraza 10', status: 'inactive' },
-          { tableId: 'tbl-2', label: 'Terraza 11', status: 'inactive' },
+          { tableId: 'tbl-1', label: 'Terraza 10', status: 'DISABLED', zoneId: 'zone-terraza' },
+          { tableId: 'tbl-2', label: 'Terraza 11', status: 'DISABLED', zoneId: 'zone-terraza' },
         ]);
       });
 
@@ -295,6 +339,7 @@ describe('U7: EditTableModal y BatchEditModal', () => {
         <BatchEditModal
           open={true}
           tables={batchTables}
+          zones={sampleZones}
           onClose={onClose}
           onSuccess={onSuccess}
         />
@@ -310,18 +355,19 @@ describe('U7: EditTableModal y BatchEditModal', () => {
 
       const row2 = screen.getByTestId('batch-edit-row-tbl-2');
       expect(row2).toHaveAttribute('data-conflict', 'true');
-      expect( within(row2).getByText(/En conflicto/i) ).toBeInTheDocument();
+      expect(within(row2).getByText(/En conflicto/i)).toBeInTheDocument();
 
       expect(onSuccess).not.toHaveBeenCalled();
       expect(onClose).not.toHaveBeenCalled();
     });
 
-    test('accesibilidad: cierra con Escape y no usa tokens warning ni amber', () => {
+    test('accesibilidad y Suite: cierra con Escape y no usa tokens warning, amber ni Lima/Tinta', () => {
       const onClose = jest.fn();
       render(
         <BatchEditModal
           open={true}
           tables={batchTables}
+          zones={sampleZones}
           onClose={onClose}
           onSuccess={jest.fn()}
         />
@@ -342,10 +388,17 @@ describe('U7: EditTableModal y BatchEditModal', () => {
         'utf-8'
       );
 
-      expect(editSource).not.toContain('var(--bento-warning)');
-      expect(editSource).not.toContain('var(--bento-amber)');
-      expect(batchSource).not.toContain('var(--bento-warning)');
-      expect(batchSource).not.toContain('var(--bento-amber)');
+      for (const forbidden of [
+        'var(--bento-warning)',
+        'var(--bento-amber)',
+        '--bento-' + 'lima',
+        '--bento-' + 'tinta',
+        '--bento-' + 'papel',
+        '--bento-' + 'hueso',
+      ]) {
+        expect(editSource).not.toContain(forbidden);
+        expect(batchSource).not.toContain(forbidden);
+      }
     });
   });
 });

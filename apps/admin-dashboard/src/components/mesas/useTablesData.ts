@@ -1,20 +1,25 @@
 import { useState, useEffect, useCallback } from 'react';
 import { ApiClient } from '../../lib/api';
+import { deriveTableLifecycle, isTableDisabled } from '../../lib/tablesApi';
 import type { TableItem, TableStatusInfo } from './types';
 
 export function getTableStatusInfo(
   table: TableItem,
-  occupiedTableIds: Set<string>
+  occupiedTableIds: Set<string>,
+  reservedTableIds?: Set<string>
 ): TableStatusInfo {
-  const isInactive = table.status !== 'active';
-  const isOccupied = occupiedTableIds.has(table.tableId);
-  if (isInactive) {
+  const upperStatus = typeof table.status === 'string' ? table.status.trim().toUpperCase() : '';
+  const disabled = isTableDisabled(table);
+
+  if (disabled) {
     return {
       label: 'Deshabilitada',
       tone: 'neutral',
       slotStatus: 'deshabilitada',
     };
   }
+
+  const isOccupied = occupiedTableIds.has(table.tableId) || upperStatus === 'OCCUPIED';
   if (isOccupied) {
     return {
       label: 'Ocupada',
@@ -22,6 +27,17 @@ export function getTableStatusInfo(
       slotStatus: 'ocupada',
     };
   }
+
+  const isReserved =
+    Boolean(reservedTableIds?.has(table.tableId)) || upperStatus === 'RESERVED';
+  if (isReserved) {
+    return {
+      label: 'Reservada',
+      tone: 'warning',
+      slotStatus: 'reservada',
+    };
+  }
+
   return {
     label: 'Disponible',
     tone: 'ok',
@@ -29,7 +45,12 @@ export function getTableStatusInfo(
   };
 }
 
-export function useTablesData() {
+export interface UseTablesDataOptions {
+  autoFetch?: boolean;
+}
+
+export function useTablesData(options: UseTablesDataOptions = {}) {
+  const { autoFetch = true } = options;
   const [tables, setTables] = useState<TableItem[]>([]);
   const [occupiedTableIds, setOccupiedTableIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
@@ -47,22 +68,30 @@ export function useTablesData() {
         })),
       ]);
 
-      const rawTables = Array.isArray(tablesRes) ? tablesRes : tablesRes?.data;
+      const rawTables = Array.isArray(tablesRes)
+        ? tablesRes
+        : tablesRes?.data?.tables ?? tablesRes?.data;
       if (Array.isArray(rawTables)) {
-        const normalizedTables: TableItem[] = rawTables.map((t: any) => ({
-          ...t,
-          tableId: t.tableId || t.id,
-        }));
+        const normalizedTables: TableItem[] = rawTables
+          .map((t: any) => ({
+            ...t,
+            tableId: t.tableId || t.id,
+            lifecycle: deriveTableLifecycle(t.status, t.lifecycle),
+            capacity: t.capacity ?? 4,
+          }))
+          .filter((t) => t.lifecycle !== 'deleted' && t.status !== 'deleted');
         setTables(normalizedTables);
       } else {
         setTables([]);
       }
 
-      const rawSessions = Array.isArray(sessionsRes) ? sessionsRes : sessionsRes?.data;
+      const rawSessions = Array.isArray(sessionsRes)
+        ? sessionsRes
+        : sessionsRes?.data;
       if (Array.isArray(rawSessions)) {
         const occupied = new Set<string>();
         rawSessions.forEach((s: any) => {
-          if (s.tableId) {
+          if (s.tableId && (s.status === 'active' || s.status === 'billRequested' || !s.status)) {
             occupied.add(s.tableId);
           }
         });
@@ -78,15 +107,13 @@ export function useTablesData() {
   }, []);
 
   useEffect(() => {
+    if (!autoFetch) return;
     fetchTablesAndSessions();
-    // El servicio de sesiones no emite eventos al admin: se sondea para que
-    // una mesa aparezca ocupada poco después de que el comensal escanee el QR.
-    const timer = setInterval(() => fetchTablesAndSessions(true), 5000);
-    return () => clearInterval(timer);
-  }, [fetchTablesAndSessions]);
+  }, [autoFetch, fetchTablesAndSessions]);
 
   const getTableStatus = useCallback(
-    (table: TableItem) => getTableStatusInfo(table, occupiedTableIds),
+    (table: TableItem, reservedTableIds?: Set<string>) =>
+      getTableStatusInfo(table, occupiedTableIds, reservedTableIds),
     [occupiedTableIds]
   );
 

@@ -2,6 +2,7 @@ import { Server as HttpServer } from 'http';
 import { Server as SocketIoServer, Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import { RealtimeEmitter } from '@packages/shared-types';
+import { validateJwtSecret } from '../../config/requireJwtSecret';
 
 interface DecodedToken {
   sub?: string;
@@ -14,7 +15,8 @@ export class SocketIoRealtimeEmitter implements RealtimeEmitter {
   public io: SocketIoServer;
   private ordersNamespace: ReturnType<SocketIoServer['of']>;
 
-  constructor(server: HttpServer, jwtSecret = process.env.JWT_SECRET || 'supersecret_change_in_production') {
+  constructor(server: HttpServer, jwtSecret: string) {
+    const verifiedSecret = validateJwtSecret(jwtSecret);
     this.io = new SocketIoServer(server, {
       cors: {
         origin: '*',
@@ -31,14 +33,16 @@ export class SocketIoRealtimeEmitter implements RealtimeEmitter {
       }
 
       try {
-        const decoded = jwt.verify(token, jwtSecret) as DecodedToken;
+        const decoded = jwt.verify(token, verifiedSecret) as DecodedToken;
         socket.data.user = decoded;
 
         const role = (decoded.role || '').toLowerCase();
         const tenantId = decoded.tenantId;
         const sessionId = decoded.sessionId;
 
-        if (role === 'staff' || role === 'manager' || role === 'admin') {
+        const isStaff = ['staff', 'manager', 'admin', 'waiter', 'monitor', 'cashier'].includes(role);
+
+        if (isStaff) {
           if (tenantId) {
             socket.join(`tenant:${tenantId}`);
           }

@@ -191,6 +191,14 @@ describe('Catalog Tenant Isolation Real PostgreSQL Suite (U3)', () => {
     }
   });
 
+  function postCatalogGraphql() {
+    const req = request(app).post('/graphql');
+    if (process.env.INTERNAL_SHARED_SECRET) {
+      req.set('x-internal-token', process.env.INTERNAL_SHARED_SECRET);
+    }
+    return req;
+  }
+
   describe('Cross-tenant attack vector 1: setAvailability', () => {
     it('rejects Tenant A attempting to change availability of Tenant B product with NOT_FOUND and leaves DB intact', async () => {
       const mutation = `
@@ -202,8 +210,7 @@ describe('Catalog Tenant Isolation Real PostgreSQL Suite (U3)', () => {
         }
       `;
 
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('Authorization', `Bearer ${adminTokenA}`)
         .send({ query: mutation });
 
@@ -233,8 +240,7 @@ describe('Catalog Tenant Isolation Real PostgreSQL Suite (U3)', () => {
         }
       `;
 
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('Authorization', `Bearer ${adminTokenA}`)
         .send({ query: mutation });
 
@@ -260,8 +266,7 @@ describe('Catalog Tenant Isolation Real PostgreSQL Suite (U3)', () => {
         }
       `;
 
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('Authorization', `Bearer ${adminTokenA}`)
         .send({ query: mutation });
 
@@ -285,8 +290,7 @@ describe('Catalog Tenant Isolation Real PostgreSQL Suite (U3)', () => {
         }
       `;
 
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('Authorization', `Bearer ${adminTokenA}`)
         .send({ query: mutation });
 
@@ -314,8 +318,7 @@ describe('Catalog Tenant Isolation Real PostgreSQL Suite (U3)', () => {
         }
       `;
 
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('Authorization', `Bearer ${adminTokenA}`)
         .send({ query: mutation });
 
@@ -349,8 +352,7 @@ describe('Catalog Tenant Isolation Real PostgreSQL Suite (U3)', () => {
         }
       `;
 
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('Authorization', `Bearer ${adminTokenA}`)
         .send({ query: mutation });
 
@@ -376,8 +378,7 @@ describe('Catalog Tenant Isolation Real PostgreSQL Suite (U3)', () => {
         }
       `;
 
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('Authorization', `Bearer ${adminTokenA}`)
         .send({ query: mutation });
 
@@ -400,8 +401,7 @@ describe('Catalog Tenant Isolation Real PostgreSQL Suite (U3)', () => {
         }
       `;
 
-      const res = await request(app)
-        .post('/graphql')
+      const res = await postCatalogGraphql()
         .set('Authorization', `Bearer ${adminTokenA}`)
         .send({ query: mutation });
 
@@ -422,8 +422,7 @@ describe('Catalog Tenant Isolation Real PostgreSQL Suite (U3)', () => {
       `;
 
       // First attach
-      const res1 = await request(app)
-        .post('/graphql')
+      const res1 = await postCatalogGraphql()
         .set('Authorization', `Bearer ${adminTokenA}`)
         .send({ query: mutation });
 
@@ -441,8 +440,7 @@ describe('Catalog Tenant Isolation Real PostgreSQL Suite (U3)', () => {
       expect(relation1).not.toBeNull();
 
       // Second attach (idempotent)
-      const res2 = await request(app)
-        .post('/graphql')
+      const res2 = await postCatalogGraphql()
         .set('Authorization', `Bearer ${adminTokenA}`)
         .send({ query: mutation });
 

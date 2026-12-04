@@ -17,6 +17,14 @@ describe('U6 — Real Refresh Session Rotation & SHA-256 Hashing (PostgreSQL)', 
   const runSuffix = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
   const jwtSecret = process.env.JWT_SECRET || 'super-secret-jwt-key-oleada-0';
 
+  function internalPost(path: string) {
+    const req = request(app).post(path);
+    if (process.env.INTERNAL_SHARED_SECRET) {
+      req.set('x-internal-token', process.env.INTERNAL_SHARED_SECRET);
+    }
+    return req;
+  }
+
   beforeAll(async () => {
     const url = process.env.IDENTITY_DATABASE_URL;
     if (!url) {
@@ -66,8 +74,7 @@ describe('U6 — Real Refresh Session Rotation & SHA-256 Hashing (PostgreSQL)', 
     const email = `u6-reg-${runSuffix}@resto.test`;
     const slug = `u6-reg-${runSuffix}`;
 
-    const regRes = await request(app)
-      .post('/auth/register')
+    const regRes = await internalPost('/auth/register')
       .send({
         restaurantName: 'Resto U6 Register',
         slug,
@@ -97,8 +104,7 @@ describe('U6 — Real Refresh Session Rotation & SHA-256 Hashing (PostgreSQL)', 
     expect(dbTokensAfterReg[0].revokedAt).toBeNull();
 
     // (a) Refresh with rt1 -> 200 with valid JWT claims and rotated refreshToken rt2
-    const refresh1Res = await request(app)
-      .post('/auth/refresh')
+    const refresh1Res = await internalPost('/auth/refresh')
       .send({ refreshToken: rt1 });
 
     expect(refresh1Res.status).toBe(200);
@@ -127,15 +133,13 @@ describe('U6 — Real Refresh Session Rotation & SHA-256 Hashing (PostgreSQL)', 
     expect(newTokenRecord?.revokedAt).toBeNull();
 
     // (d) Replay of old token rt1 -> 401 INVALID_CREDENTIALS
-    const replayRes = await request(app)
-      .post('/auth/refresh')
+    const replayRes = await internalPost('/auth/refresh')
       .send({ refreshToken: rt1 });
     expect(replayRes.status).toBe(401);
     expect(replayRes.body.error.code).toBe('INVALID_CREDENTIALS');
 
     // (e) Sequential rotation using rt2 -> 200 OK with rt3
-    const refresh2Res = await request(app)
-      .post('/auth/refresh')
+    const refresh2Res = await internalPost('/auth/refresh')
       .send({ refreshToken: rt2 });
     expect(refresh2Res.status).toBe(200);
     expect(refresh2Res.body.accessToken).toBeDefined();
@@ -147,8 +151,7 @@ describe('U6 — Real Refresh Session Rotation & SHA-256 Hashing (PostgreSQL)', 
     const email = `u6-login-${runSuffix}@resto.test`;
     const slug = `u6-login-${runSuffix}`;
 
-    const regRes = await request(app)
-      .post('/auth/register')
+    const regRes = await internalPost('/auth/register')
       .send({
         restaurantName: 'Resto U6 Login',
         slug,
@@ -159,8 +162,7 @@ describe('U6 — Real Refresh Session Rotation & SHA-256 Hashing (PostgreSQL)', 
     expect(regRes.status).toBe(201);
     createdTenantIds.push(regRes.body.tenant.id);
 
-    const loginRes = await request(app)
-      .post('/auth/login')
+    const loginRes = await internalPost('/auth/login')
       .send({
         email,
         password: 'Password123!',
@@ -169,8 +171,7 @@ describe('U6 — Real Refresh Session Rotation & SHA-256 Hashing (PostgreSQL)', 
     expect(loginRes.status).toBe(200);
     const loginRefreshToken: string = loginRes.body.tokens.refreshToken;
 
-    const refreshRes = await request(app)
-      .post('/auth/refresh')
+    const refreshRes = await internalPost('/auth/refresh')
       .send({ refreshToken: loginRefreshToken });
 
     expect(refreshRes.status).toBe(200);
@@ -183,8 +184,7 @@ describe('U6 — Real Refresh Session Rotation & SHA-256 Hashing (PostgreSQL)', 
     const email = `u6-neg-${runSuffix}@resto.test`;
     const slug = `u6-neg-${runSuffix}`;
 
-    const regRes = await request(app)
-      .post('/auth/register')
+    const regRes = await internalPost('/auth/register')
       .send({
         restaurantName: 'Resto U6 Negative',
         slug,
@@ -208,8 +208,7 @@ describe('U6 — Real Refresh Session Rotation & SHA-256 Hashing (PostgreSQL)', 
       },
     });
 
-    const expiredRes = await request(app)
-      .post('/auth/refresh')
+    const expiredRes = await internalPost('/auth/refresh')
       .send({ refreshToken: rawExpired });
     expect(expiredRes.status).toBe(401);
     expect(expiredRes.body.error.code).toBe('INVALID_CREDENTIALS');
@@ -225,8 +224,7 @@ describe('U6 — Real Refresh Session Rotation & SHA-256 Hashing (PostgreSQL)', 
       },
     });
 
-    const revokedRes = await request(app)
-      .post('/auth/refresh')
+    const revokedRes = await internalPost('/auth/refresh')
       .send({ refreshToken: rawRevoked });
     expect(revokedRes.status).toBe(401);
     expect(revokedRes.body.error.code).toBe('INVALID_CREDENTIALS');
@@ -246,8 +244,7 @@ describe('U6 — Real Refresh Session Rotation & SHA-256 Hashing (PostgreSQL)', 
       data: { status: 'DISABLED' },
     });
 
-    const disabledUserRes = await request(app)
-      .post('/auth/refresh')
+    const disabledUserRes = await internalPost('/auth/refresh')
       .send({ refreshToken: rawDisabledUser });
     expect(disabledUserRes.status).toBe(401);
     expect(disabledUserRes.body.error.code).toBe('INVALID_CREDENTIALS');

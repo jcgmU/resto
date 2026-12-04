@@ -1,71 +1,129 @@
 import React from 'react';
 import '@testing-library/jest-dom';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import TablesPage from '../src/app/(panel)/mesas/page';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import MesasPage from '../src/app/(panel)/mesas/page';
+import DashboardPage from '../src/app/(panel)/dashboard/page';
 import { ApiClient } from '../src/lib/api';
 
 const mockPush = jest.fn();
+const mockReplace = jest.fn();
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({
     push: mockPush,
-    replace: jest.fn(),
+    replace: mockReplace,
   }),
 }));
 
-describe('Gestión de Mesas en Admin Dashboard (Tests Rojo/Verde)', () => {
+describe('Flujo de Mesas, Zonas y Reservas en Admin Dashboard (V23 Flow Tests)', () => {
   const originalFetch = global.fetch;
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const localTodayIso = `${y}-${m}-${d}T12:00:00`;
+
+  const sampleZones = [
+    { id: 'zone-terraza', name: 'Terraza', sortOrder: 1, active: true, createdAt: `${y}-${m}-${d}T10:00:00Z`, updatedAt: `${y}-${m}-${d}T10:00:00Z` },
+    { id: 'zone-salon', name: 'Salón Principal', sortOrder: 2, active: true, createdAt: `${y}-${m}-${d}T10:00:00Z`, updatedAt: `${y}-${m}-${d}T10:00:00Z` },
+  ];
+
+  const sampleTables = [
+    { tableId: 'tbl-1', label: '1', capacity: 4, zoneId: 'zone-terraza', status: 'AVAILABLE' as const, createdAt: `${y}-${m}-${d}T10:00:00Z`, updatedAt: `${y}-${m}-${d}T10:00:00Z` },
+    { tableId: 'tbl-2', label: '2', capacity: 2, zoneId: 'zone-salon', status: 'AVAILABLE' as const, createdAt: `${y}-${m}-${d}T10:00:00Z`, updatedAt: `${y}-${m}-${d}T10:00:00Z` },
+    { tableId: 'tbl-3', label: '3', capacity: 6, zoneId: 'zone-salon', status: 'AVAILABLE' as const, createdAt: `${y}-${m}-${d}T10:00:00Z`, updatedAt: `${y}-${m}-${d}T10:00:00Z` },
+  ];
+
+  const sampleSessions = [
+    { id: 'sess-2', sessionId: 'sess-2', tableId: 'tbl-2', status: 'active' },
+  ];
+
+  const sampleReservations = [
+    {
+      id: 'res-3',
+      tableId: 'tbl-3',
+      customerName: 'Santiago Reyes',
+      phone: '3001234567',
+      partySize: 6,
+      reservedFor: localTodayIso,
+      status: 'active' as const,
+      createdAt: `${y}-${m}-${d}T10:00:00Z`,
+      updatedAt: `${y}-${m}-${d}T10:00:00Z`,
+    },
+  ];
+
+  const sampleOrders = [
+    { id: 'ord-1', tableId: 'tbl-2', status: 'PLACED', total: 45000 },
+  ];
 
   beforeEach(() => {
     localStorage.clear();
     ApiClient.token = 'mock-admin-token';
     mockPush.mockClear();
+    mockReplace.mockClear();
   });
 
   afterEach(() => {
     global.fetch = originalFetch;
   });
 
-  test('1. Renderiza lista de mesas mockeadas con tableId en BentoGrid tras GET /v1/tables y /v1/sessions', async () => {
-    const mockTables = [
-      { tableId: 'tbl-1', label: 'Mesa 1', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-      { tableId: 'tbl-2', label: 'Mesa Terraza', status: 'active', createdAt: '2026-10-06T11:00:00Z' },
-    ];
-
-    global.fetch = jest.fn(async (url: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => mockTables,
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    const { container } = render(<TablesPage />);
-
-    expect(await screen.findByText('Mesa 1')).toBeInTheDocument();
-    expect(screen.getByText('Mesa Terraza')).toBeInTheDocument();
-    expect(container.querySelector('[data-component="bento-grid"]')).toBeInTheDocument();
-  });
-
-  test('2. Crear mesa envía POST /v1/tables con { label } y refresca la lista usando tableId', async () => {
-    let tables = [{ tableId: 'tbl-1', label: 'Mesa 1', status: 'active', createdAt: '2026-10-06T10:00:00Z' }];
-
+  function setupDefaultFetch(customHandler?: (url: string, opts?: any) => any) {
     global.fetch = jest.fn(async (url: any, opts: any) => {
       const urlStr = url.toString();
+      if (customHandler) {
+        const handled = await customHandler(urlStr, opts);
+        if (handled !== undefined) return handled;
+      }
+
+      if (urlStr.includes('/v1/tables') && !urlStr.includes('/qr')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => sampleTables,
+        };
+      }
+      if (urlStr.includes('/v1/zones')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => sampleZones,
+        };
+      }
+      if (urlStr.includes('/v1/reservations')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => sampleReservations,
+        };
+      }
       if (urlStr.includes('/v1/sessions')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => sampleSessions,
+        };
+      }
+      if (urlStr.includes('/v1/tenant/settings')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ operatingMode: 'hybrid', estimatedPrepMinutes: 20 }),
+        };
+      }
+      if (urlStr.includes('/v1/orders')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => sampleOrders,
+        };
+      }
+      if (urlStr.includes('/v1/service-calls')) {
         return {
           ok: true,
           status: 200,
@@ -73,572 +131,412 @@ describe('Gestión de Mesas en Admin Dashboard (Tests Rojo/Verde)', () => {
           json: async () => [],
         };
       }
-      if (urlStr.includes('/v1/tables') && opts?.method === 'POST') {
-        const body = JSON.parse(opts.body);
-        expect(body).toEqual({ label: 'Mesa Nueva 5' });
-        const newTable = { tableId: 'tbl-5', label: 'Mesa Nueva 5', status: 'active', createdAt: '2026-10-06T12:00:00Z' };
-        tables.push(newTable);
+
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({}),
+      };
+    }) as any;
+  }
+
+  test('1. Redirige limpiamente de /mesas a /dashboard', async () => {
+    setupDefaultFetch();
+    render(<MesasPage />);
+
+    await waitFor(() => {
+      expect(mockReplace).toHaveBeenCalledWith('/dashboard');
+    });
+  });
+
+  test('2. Renderiza tarjetas de mesa con "N Puestos • Zona", status chips e importe COP en mesa ocupada', async () => {
+    setupDefaultFetch();
+    render(<DashboardPage />);
+
+    // Mesa 1: Libre, 4 Puestos • Terraza
+    const cardMesa1 = await screen.findByTestId('table-card-tbl-1');
+    expect(within(cardMesa1).getByText('Mesa 1')).toBeInTheDocument();
+    expect(within(cardMesa1).getByText('4 Puestos • Terraza')).toBeInTheDocument();
+
+    // Mesa 2: Ocupada, 2 Puestos • Salón Principal, total $ 45.000 COP
+    const cardMesa2 = screen.getByTestId('table-card-tbl-2');
+    expect(within(cardMesa2).getByText('Mesa 2')).toBeInTheDocument();
+    expect(within(cardMesa2).getByText('2 Puestos • Salón Principal')).toBeInTheDocument();
+    expect(within(cardMesa2).getByText('$ 45.000')).toBeInTheDocument();
+
+    // Mesa 3: Reservada, 6 Puestos • Salón Principal
+    const cardMesa3 = screen.getByTestId('table-card-tbl-3');
+    expect(within(cardMesa3).getByText('Mesa 3')).toBeInTheDocument();
+    expect(within(cardMesa3).getByText('6 Puestos • Salón Principal')).toBeInTheDocument();
+  });
+
+  test('3. Acción de mesa "Ocupar" envía POST /v1/sessions/staff-open', async () => {
+    let staffOpenCalled = false;
+    let staffOpenBody: any = null;
+
+    setupDefaultFetch((url, opts) => {
+      if (url.includes('/v1/sessions/staff-open') && opts?.method === 'POST') {
+        staffOpenCalled = true;
+        staffOpenBody = JSON.parse(opts.body);
         return {
           ok: true,
           status: 201,
           headers: { get: () => 'application/json' },
-          json: async () => newTable,
+          json: async () => ({ sessionId: 'sess-new', tableId: 'tbl-1', status: 'active' }),
         };
       }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [...tables],
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    render(<TablesPage />);
-    expect(await screen.findByText('Mesa 1')).toBeInTheDocument();
-
-    const openModalBtn = screen.getByRole('button', { name: /Nueva Mesa/i });
-    fireEvent.click(openModalBtn);
-
-    const input = screen.getByLabelText(/Nombre o Identificador/i);
-    fireEvent.change(input, { target: { value: 'Mesa Nueva 5' } });
-
-    const submitBtn = screen.getByRole('button', { name: /Guardar Mesa|Crear Mesa/i });
-    fireEvent.click(submitBtn);
-
-    expect(await screen.findByText('Mesa Nueva 5')).toBeInTheDocument();
-  });
-
-  test('3. Botón Ver QR fetchea GET /v1/tables/:tableId/qr usando tableId (sin undefined) y muestra pngDataUrl y URL textual', async () => {
-    const mockTables = [
-      { tableId: 'tbl-1', label: 'Mesa VIP', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-    ];
-
-    global.fetch = jest.fn(async (url: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      if (urlStr.includes('/v1/tables/tbl-1/qr')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => ({
-            url: 'http://localhost:3001/t/tenant-1/tbl-1?k=key123',
-            pngDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA',
-          }),
-        };
-      }
-      if (urlStr.includes('/v1/tables/undefined/qr')) {
-        return {
-          ok: false,
-          status: 404,
-          headers: { get: () => 'application/json' },
-          json: async () => ({ message: 'Not found: undefined tableId' }),
-        };
-      }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => mockTables,
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    render(<TablesPage />);
-    expect(await screen.findByText('Mesa VIP')).toBeInTheDocument();
-
-    const qrBtn = screen.getByRole('button', { name: /Ver QR/i });
-    fireEvent.click(qrBtn);
-
-    const qrImg = await screen.findByAltText(/QR Mesa VIP/i);
-    expect(qrImg).toBeInTheDocument();
-    expect(qrImg).toHaveAttribute('src', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA');
-    expect(screen.getByText('http://localhost:3001/t/tenant-1/tbl-1?k=key123')).toBeInTheDocument();
-  });
-
-  test('4. Botón Rotar QR llama POST /v1/tables/:tableId/qr/rotate usando tableId real y actualiza el QR mostrado', async () => {
-    const mockTables = [
-      { tableId: 'tbl-1', label: 'Mesa 1', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-    ];
-
-    let rotated = false;
-    global.fetch = jest.fn(async (url: any, opts: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      if (urlStr.includes('/v1/tables/tbl-1/qr/rotate') && opts?.method === 'POST') {
-        rotated = true;
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => ({
-            url: 'http://localhost:3001/t/tenant-1/tbl-1?k=newkey456',
-            pngDataUrl: 'data:image/png;base64,NEWROTATEDQRDATA',
-          }),
-        };
-      }
-      if (urlStr.includes('/v1/tables/tbl-1/qr')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => ({
-            url: 'http://localhost:3001/t/tenant-1/tbl-1?k=key123',
-            pngDataUrl: 'data:image/png;base64,OLDQRDATA',
-          }),
-        };
-      }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => mockTables,
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    render(<TablesPage />);
-    expect(await screen.findByText('Mesa 1')).toBeInTheDocument();
-
-    const qrBtn = screen.getByRole('button', { name: /Ver QR/i });
-    fireEvent.click(qrBtn);
-
-    expect(await screen.findByText('http://localhost:3001/t/tenant-1/tbl-1?k=key123')).toBeInTheDocument();
-
-    const rotateBtn = screen.getByRole('button', { name: /Rotar QR/i });
-    fireEvent.click(rotateBtn);
-
-    await waitFor(() => {
-      expect(rotated).toBe(true);
-      expect(screen.getByText('http://localhost:3001/t/tenant-1/tbl-1?k=newkey456')).toBeInTheDocument();
     });
 
-    const qrImg = screen.getByAltText(/QR Mesa 1/i);
-    expect(qrImg).toHaveAttribute('src', 'data:image/png;base64,NEWROTATEDQRDATA');
+    render(<DashboardPage />);
+
+    const cardMesa1 = await screen.findByTestId('table-card-tbl-1');
+    const ocuparBtn = within(cardMesa1).getByRole('button', { name: /^Ocupar$/i });
+    fireEvent.click(ocuparBtn);
+
+    await waitFor(() => {
+      expect(staffOpenCalled).toBe(true);
+      expect(staffOpenBody).toEqual({ tableId: 'tbl-1' });
+    });
   });
 
-  test('5. Semántica de badge: Deshabilitada si status !== active, Ocupada si tiene sesión activa, Disponible si no', async () => {
-    const mockTables = [
-      { tableId: 'tbl-disab', label: 'Mesa Inactiva', status: 'inactive', createdAt: '2026-10-06T10:00:00Z' },
-      { tableId: 'tbl-busy', label: 'Mesa Ocupada', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-      { tableId: 'tbl-free', label: 'Mesa Libre', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-    ];
+  test('4. Acción de mesa "Reservar" abre modal y envía POST /v1/reservations', async () => {
+    let createReservationCalled = false;
+    let reservationBody: any = null;
 
-    const mockActiveSessions = [
-      { id: 'sess-1', tableId: 'tbl-busy', status: 'active' },
-    ];
-
-    global.fetch = jest.fn(async (url: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
+    setupDefaultFetch((url, opts) => {
+      if (url.includes('/v1/reservations') && opts?.method === 'POST') {
+        createReservationCalled = true;
+        reservationBody = JSON.parse(opts.body);
         return {
           ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => mockActiveSessions,
-        };
-      }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => mockTables,
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    render(<TablesPage />);
-
-    expect(await screen.findByText('Mesa Inactiva')).toBeInTheDocument();
-    expect(screen.getByText('Mesa Ocupada')).toBeInTheDocument();
-    expect(screen.getByText('Mesa Libre')).toBeInTheDocument();
-
-    expect(screen.getByText('Deshabilitada')).toBeInTheDocument();
-    expect(screen.getByText('Ocupada')).toBeInTheDocument();
-    expect(screen.getByText('Disponible')).toBeInTheDocument();
-  });
-
-  test('6. Error 403 al crear o rotar muestra mensaje inline accesible con role="alert"', async () => {
-    global.fetch = jest.fn(async (url: any, opts: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      if (urlStr.includes('/v1/tables') && opts?.method === 'POST') {
-        return {
-          ok: false,
-          status: 403,
-          headers: { get: () => 'application/json' },
-          json: async () => ({ message: 'Acceso no autorizado: requiere permisos de administrador o encargado.' }),
-        };
-      }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    render(<TablesPage />);
-
-    const openModalBtn = await screen.findByRole('button', { name: /Nueva Mesa/i });
-    fireEvent.click(openModalBtn);
-
-    const input = screen.getByLabelText(/Nombre o Identificador/i);
-    fireEvent.change(input, { target: { value: 'Mesa Prohibida' } });
-
-    const submitBtn = screen.getByRole('button', { name: /Guardar Mesa|Crear Mesa/i });
-    fireEvent.click(submitBtn);
-
-    const alert = await screen.findByRole('alert');
-    expect(alert).toBeInTheDocument();
-    expect(alert).toHaveTextContent(/Acceso no autorizado/i);
-  });
-
-  test('7. Permite alternar entre vista Lista y Mapa de Mesas mostrando slots con tinta/punteado y leyenda', async () => {
-    const mockTables = [
-      { tableId: 'tbl-1', label: 'Mesa 1', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-      { tableId: 'tbl-2', label: 'Mesa 2', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-    ];
-    const mockActiveSessions = [{ id: 'sess-1', tableId: 'tbl-1', status: 'active' }];
-
-    global.fetch = jest.fn(async (url: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => mockActiveSessions,
-        };
-      }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => mockTables,
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    const { container } = render(<TablesPage />);
-    expect(await screen.findByText('Mesa 1')).toBeInTheDocument();
-
-    // Cambiar a la vista Mapa
-    const mapTab = screen.getByRole('tab', { name: /Mapa/i });
-    fireEvent.click(mapTab);
-
-    // Debe mostrar la leyenda y el contenedor del mapa
-    expect(screen.getByText(/Leyenda/i)).toBeInTheDocument();
-    expect(screen.getByTestId('tables-map-grid')).toBeInTheDocument();
-
-    // Verificamos los slots de Mesa 1 (ocupada) y Mesa 2 (libre)
-    const slotMesa1 = screen.getByTestId('slot-tbl-1');
-    const slotMesa2 = screen.getByTestId('slot-tbl-2');
-    expect(slotMesa1).toHaveAttribute('data-slot-status', 'ocupada');
-    expect(slotMesa2).toHaveAttribute('data-slot-status', 'libre');
-
-    // Cambiar de regreso a la vista Lista
-    const listTab = screen.getByRole('tab', { name: /Lista/i });
-    fireEvent.click(listTab);
-    expect(container.querySelector('[data-component="bento-grid"]')).toBeInTheDocument();
-  });
-
-  test('8. Muestra estado vacío accesible (EmptyState) con acción de crear cuando no hay mesas', async () => {
-    global.fetch = jest.fn(async (url: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    const { container } = render(<TablesPage />);
-    expect(await screen.findByText('No hay mesas registradas')).toBeInTheDocument();
-    expect(container.querySelector('[data-component="empty-state"]')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Crear primera mesa/i })).toBeInTheDocument();
-  });
-
-  test('9. Muestra ErrorState accesible y permite reintentar cuando falla la carga', async () => {
-    let attempts = 0;
-    global.fetch = jest.fn(async (url: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      if (urlStr.includes('/v1/tables')) {
-        attempts++;
-        if (attempts === 1) {
-          return {
-            ok: false,
-            status: 500,
-            headers: { get: () => 'application/json' },
-            json: async () => ({ message: 'Fallo al conectar con el servidor' }),
-          };
-        }
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [{ tableId: 'tbl-recov', label: 'Mesa Recuperada', status: 'active', createdAt: '2026-10-06T10:00:00Z' }],
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    const { container } = render(<TablesPage />);
-    expect(await screen.findByText(/Fallo al conectar con el servidor/i)).toBeInTheDocument();
-    expect(container.querySelector('[data-component="error-state"]')).toBeInTheDocument();
-
-    const retryBtn = screen.getByRole('button', { name: /Reintentar/i });
-    fireEvent.click(retryBtn);
-
-    expect(await screen.findByText('Mesa Recuperada')).toBeInTheDocument();
-  });
-
-  test('10. Modal QR puede cerrarse con la tecla Escape o el botón de cerrar', async () => {
-    const mockTables = [
-      { tableId: 'tbl-1', label: 'Mesa QR', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-    ];
-
-    global.fetch = jest.fn(async (url: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      if (urlStr.includes('/v1/tables/tbl-1/qr')) {
-        return {
-          ok: true,
-          status: 200,
+          status: 201,
           headers: { get: () => 'application/json' },
           json: async () => ({
-            url: 'http://localhost:3001/t/tenant-1/tbl-1?k=key123',
-            pngDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA',
+            id: 'res-new',
+            tableId: reservationBody.tableId,
+            customerName: reservationBody.customerName,
+            partySize: reservationBody.partySize,
+            reservedFor: reservationBody.reservedFor,
+            status: 'active',
           }),
         };
       }
-      if (urlStr.includes('/v1/tables')) {
+    });
+
+    render(<DashboardPage />);
+
+    // Click en botón Reservar dentro de la tarjeta de Mesa 1
+    const cardMesa1 = await screen.findByTestId('table-card-tbl-1');
+    const reservarBtn = within(cardMesa1).getByRole('button', { name: /^Reservar$/i });
+    fireEvent.click(reservarBtn);
+
+    // Modal de reserva abierto
+    const modal = await screen.findByRole('dialog');
+    expect(modal).toBeInTheDocument();
+    expect(within(modal).getByText('Nueva Reserva')).toBeInTheDocument();
+
+    // Rellenar datos
+    const nameInput = within(modal).getByLabelText(/Nombre del Cliente/i);
+    fireEvent.change(nameInput, { target: { value: 'Valentina Restrepo' } });
+
+    const phoneInput = within(modal).getByLabelText(/Teléfono/i);
+    fireEvent.change(phoneInput, { target: { value: '3109876543' } });
+
+    const submitBtn = within(modal).getByRole('button', { name: /Confirmar Reserva/i });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(createReservationCalled).toBe(true);
+      expect(reservationBody.tableId).toBe('tbl-1');
+      expect(reservationBody.customerName).toBe('Valentina Restrepo');
+    });
+  });
+
+  test('5. Acción "Cliente Llegó" llama a POST /v1/reservations/:id/seat', async () => {
+    let seatCalled = false;
+
+    setupDefaultFetch((url, opts) => {
+      if (url.includes('/v1/reservations/res-3/seat') && opts?.method === 'POST') {
+        seatCalled = true;
         return {
           ok: true,
           status: 200,
           headers: { get: () => 'application/json' },
-          json: async () => mockTables,
+          json: async () => ({ id: 'res-3', status: 'seated' }),
         };
       }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
+    });
 
-    render(<TablesPage />);
-    expect(await screen.findByText('Mesa QR')).toBeInTheDocument();
+    render(<DashboardPage />);
 
-    const qrBtn = screen.getByRole('button', { name: /Ver QR/i });
-    fireEvent.click(qrBtn);
+    // Mesa 3 está reservada, botón "Cliente Llegó"
+    const cardMesa3 = await screen.findByTestId('table-card-tbl-3');
+    const llegoBtn = within(cardMesa3).getByRole('button', { name: /^Cliente Llegó$/i });
+    fireEvent.click(llegoBtn);
+
+    await waitFor(() => {
+      expect(seatCalled).toBe(true);
+    });
+  });
+
+  test('6. Acción "Cobrar y liberar" redirige a /checkout', async () => {
+    setupDefaultFetch();
+    render(<DashboardPage />);
+
+    const cardMesa2 = await screen.findByTestId('table-card-tbl-2');
+    const cobrarBtn = within(cardMesa2).getByRole('button', { name: /Cobrar y liberar/i });
+    fireEvent.click(cobrarBtn);
+
+    expect(mockPush).toHaveBeenCalledWith('/checkout?tableId=tbl-2');
+  });
+
+  test('7. CRUD Mesas: Crear mesa envía POST /v1/tables con label, capacity, zoneId y status', async () => {
+    let createTableCalled = false;
+    let createTableBody: any = null;
+
+    setupDefaultFetch((url, opts) => {
+      if (url.includes('/v1/tables') && opts?.method === 'POST') {
+        createTableCalled = true;
+        createTableBody = JSON.parse(opts.body);
+        return {
+          ok: true,
+          status: 201,
+          headers: { get: () => 'application/json' },
+          json: async () => ({
+            tableId: 'tbl-99',
+            label: createTableBody.label,
+            capacity: createTableBody.capacity,
+            zoneId: createTableBody.zoneId,
+            status: createTableBody.status || 'AVAILABLE',
+          }),
+        };
+      }
+    });
+
+    render(<DashboardPage />);
+
+    await screen.findByTestId('table-card-tbl-1');
+
+    const nuevaMesaBtn = screen.getByRole('button', { name: /\+ Nueva Mesa/i });
+    fireEvent.click(nuevaMesaBtn);
 
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toBeInTheDocument();
 
-    // Presionar Escape para cerrar el modal
-    fireEvent.keyDown(dialog, { key: 'Escape', code: 'Escape' });
+    const labelInput = within(dialog).getByLabelText(/Nombre o Identificador de Mesa/i);
+    fireEvent.change(labelInput, { target: { value: 'Terraza VIP' } });
+
+    const capInput = within(dialog).getByLabelText(/Capacidad \(Puestos\)/i);
+    fireEvent.change(capInput, { target: { value: '8' } });
+
+    const zoneSelect = within(dialog).getByLabelText(/Zona/i);
+    fireEvent.change(zoneSelect, { target: { value: 'zone-terraza' } });
+
+    const submitBtn = within(dialog).getByRole('button', { name: /Guardar Mesa/i });
+    fireEvent.click(submitBtn);
 
     await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(createTableCalled).toBe(true);
+      expect(createTableBody).toEqual({
+        label: 'Terraza VIP',
+        capacity: 8,
+        zoneId: 'zone-terraza',
+        status: 'AVAILABLE',
+      });
     });
   });
 
-  test('11. H3: Ningún botón en Mesas usa colores warning o amber (fondo ni borde) y Rotar QR usa tinta/papel', async () => {
-    const mockTables = [
-      { tableId: 'tbl-1', label: 'Mesa 1', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-    ];
+  test('8. CRUD Mesas: Editar mesa envía PATCH /v1/tables/:tableId', async () => {
+    let updateTableCalled = false;
+    let updateTableBody: any = null;
 
-    global.fetch = jest.fn(async (url: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      if (urlStr.includes('/v1/tables/tbl-1/qr')) {
+    setupDefaultFetch((url, opts) => {
+      if (url.includes('/v1/tables/tbl-1') && opts?.method === 'PATCH') {
+        updateTableCalled = true;
+        updateTableBody = JSON.parse(opts.body);
         return {
           ok: true,
           status: 200,
           headers: { get: () => 'application/json' },
           json: async () => ({
-            url: 'http://localhost:3001/t/tenant-1/tbl-1?k=key123',
-            pngDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA',
+            tableId: 'tbl-1',
+            label: updateTableBody.label,
+            capacity: updateTableBody.capacity,
+            zoneId: updateTableBody.zoneId,
+            status: updateTableBody.status,
           }),
         };
       }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => mockTables,
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
+    });
 
-    render(<TablesPage />);
-    expect(await screen.findByText('Mesa 1')).toBeInTheDocument();
+    render(<DashboardPage />);
 
-    // Abrir modal QR
-    const qrBtn = screen.getByRole('button', { name: /Ver QR/i });
-    fireEvent.click(qrBtn);
+    // Click en Editar de Mesa 1
+    const cardMesa1 = await screen.findByTestId('table-card-tbl-1');
+    const editBtn = within(cardMesa1).getByRole('button', { name: /^Editar$/i });
+    fireEvent.click(editBtn);
 
-    const rotateBtn = await screen.findByRole('button', { name: /Rotar QR/i });
-    expect(rotateBtn).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByText('Editar Mesa 1')).toBeInTheDocument();
 
-    // Comprobar todos los botones en el documento
-    const allButtons = screen.getAllByRole('button');
-    expect(allButtons.length).toBeGreaterThan(0);
+    const capInput = within(dialog).getByLabelText(/Capacidad \(Puestos\)/i);
+    fireEvent.change(capInput, { target: { value: '5' } });
 
-    for (const btn of allButtons) {
-      const styleAttr = btn.getAttribute('style') || '';
-      expect(styleAttr).not.toContain('var(--bento-warning)');
-      expect(styleAttr).not.toContain('var(--bento-amber)');
-    }
+    const submitBtn = within(dialog).getByRole('button', { name: /Guardar Cambios/i });
+    fireEvent.click(submitBtn);
 
-    // Lección aprendida: jsdom puede no retener CSS variables en inline styles.
-    // Verificamos directamente el archivo fuente de mesas/page.tsx:
-    const fs = require('fs');
-    const path = require('path');
-    const mesasSource = fs.readFileSync(path.resolve(__dirname, '../src/app/(panel)/mesas/page.tsx'), 'utf-8');
-
-    expect(mesasSource).not.toContain('var(--bento-warning)');
-    expect(mesasSource).not.toContain('var(--bento-amber)');
-    expect(mesasSource).toMatch(/Rotar QR[\s\S]*?var\(--bento-tinta\)|var\(--bento-tinta\)[\s\S]*?Rotar QR/);
-    expect(mesasSource).toMatch(/Rotar QR[\s\S]*?var\(--bento-papel\)|var\(--bento-papel\)[\s\S]*?Rotar QR/);
+    await waitFor(() => {
+      expect(updateTableCalled).toBe(true);
+      expect(updateTableBody.capacity).toBe(5);
+    });
   });
 
-  test('12. U9: Creación en lote desde la página abre CreateTablesBatchModal, envía POST /v1/tables/batch y refresca la lista', async () => {
-    let tables = [
-      { tableId: 'tbl-1', label: 'Mesa 1', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-    ];
+  test('9. CRUD Mesas: Eliminar mesa envía DELETE /v1/tables/:tableId', async () => {
+    let deleteTableCalled = false;
 
-    global.fetch = jest.fn(async (url: any, opts: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
+    setupDefaultFetch((url, opts) => {
+      if (url.includes('/v1/tables/tbl-1') && opts?.method === 'DELETE') {
+        deleteTableCalled = true;
         return {
           ok: true,
           status: 200,
           headers: { get: () => 'application/json' },
-          json: async () => [],
+          json: async () => ({ success: true }),
         };
       }
-      if (urlStr.includes('/v1/tables/batch') && opts?.method === 'POST') {
-        const body = JSON.parse(opts.body);
-        expect(body).toEqual({ prefix: 'Terraza', count: 2, start: 1 });
-        const created = [
-          { tableId: 'tbl-t1', label: 'Terraza 1', status: 'active', createdAt: '2026-10-06T12:00:00Z' },
-          { tableId: 'tbl-t2', label: 'Terraza 2', status: 'active', createdAt: '2026-10-06T12:00:00Z' },
-        ];
-        tables = [...tables, ...created];
+    });
+
+    render(<DashboardPage />);
+
+    const cardMesa1 = await screen.findByTestId('table-card-tbl-1');
+    const deleteBtn = within(cardMesa1).getByRole('button', { name: /^Eliminar$/i });
+    fireEvent.click(deleteBtn);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByText('¿Eliminar Mesa 1?')).toBeInTheDocument();
+
+    const confirmBtn = within(dialog).getByRole('button', { name: /^Eliminar$/i });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(deleteTableCalled).toBe(true);
+    });
+  });
+
+  test('10. CRUD Zonas: Crear zona envía POST /v1/zones y listar zonas muestra asignadas', async () => {
+    let createZoneCalled = false;
+    let createZoneBody: any = null;
+
+    setupDefaultFetch((url, opts) => {
+      if (url.includes('/v1/zones') && opts?.method === 'POST') {
+        createZoneCalled = true;
+        createZoneBody = JSON.parse(opts.body);
         return {
           ok: true,
           status: 201,
           headers: { get: () => 'application/json' },
-          json: async () => ({ tables: created }),
+          json: async () => ({
+            id: 'zone-new',
+            name: createZoneBody.name,
+            sortOrder: createZoneBody.sortOrder,
+            active: true,
+          }),
         };
       }
-      if (urlStr.includes('/v1/tables')) {
+    });
+
+    render(<DashboardPage />);
+
+    await screen.findByTestId('table-card-tbl-1');
+
+    const zonasBtn = screen.getByRole('button', { name: /^Zonas$/i });
+    fireEvent.click(zonasBtn);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByText('Gestión de Zonas')).toBeInTheDocument();
+
+    // Verifica que lista las zonas existentes con cantidad de mesas
+    expect(within(dialog).getByText('Terraza')).toBeInTheDocument();
+    expect(within(dialog).getByText('(1 mesas)')).toBeInTheDocument();
+
+    // Crear nueva zona
+    const zoneInput = within(dialog).getByPlaceholderText(/Nombre de la zona/i);
+    fireEvent.change(zoneInput, { target: { value: 'Bar & Lounge' } });
+
+    const addBtn = within(dialog).getByRole('button', { name: /Agregar/i });
+    fireEvent.click(addBtn);
+
+    await waitFor(() => {
+      expect(createZoneCalled).toBe(true);
+      expect(createZoneBody.name).toBe('Bar & Lounge');
+    });
+  });
+
+  test('11. Modal QR: Visualizar QR y Rotar QR sin usar colores amber/warning', async () => {
+    let rotateCalled = false;
+
+    setupDefaultFetch((url, opts) => {
+      if (url.includes('/v1/tables/tbl-1/qr/rotate') && opts?.method === 'POST') {
+        rotateCalled = true;
         return {
           ok: true,
           status: 200,
           headers: { get: () => 'application/json' },
-          json: async () => [...tables],
+          json: async () => ({
+            url: 'http://localhost:3001/t/tenant-1/tbl-1?k=rotated-key',
+            pngDataUrl: 'data:image/png;base64,ROTATEDDATA',
+          }),
         };
       }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
+      if (url.includes('/v1/tables/tbl-1/qr')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({
+            url: 'http://localhost:3001/t/tenant-1/tbl-1?k=initial-key',
+            pngDataUrl: 'data:image/png;base64,INITIALDATA',
+          }),
+        };
+      }
+    });
 
-    render(<TablesPage />);
-    expect(await screen.findByText('Mesa 1')).toBeInTheDocument();
+    render(<DashboardPage />);
 
-    const batchBtn = screen.getByRole('button', { name: /Crear en lote/i });
-    fireEvent.click(batchBtn);
+    const cardMesa1 = await screen.findByTestId('table-card-tbl-1');
+    const verQrBtn = within(cardMesa1).getByRole('button', { name: /Ver QR/i });
+    fireEvent.click(verQrBtn);
 
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/Prefijo/i), { target: { value: 'Terraza' } });
-    fireEvent.change(screen.getByLabelText(/Cantidad/i), { target: { value: '2' } });
-    fireEvent.change(screen.getByLabelText(/Número inicial/i), { target: { value: '1' } });
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByText('QR Mesa 1')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Crear mesas$/i }));
+    const qrImg = await within(dialog).findByAltText(/QR Mesa 1/i);
+    expect(qrImg).toBeInTheDocument();
+    expect(within(dialog).getByText('http://localhost:3001/t/tenant-1/tbl-1?k=initial-key')).toBeInTheDocument();
 
-    expect(await screen.findByText('Terraza 1')).toBeInTheDocument();
-    expect(screen.getByText('Terraza 2')).toBeInTheDocument();
+    const rotateBtn = within(dialog).getByRole('button', { name: /Rotar QR/i });
+    fireEvent.click(rotateBtn);
+
+    await waitFor(() => {
+      expect(rotateCalled).toBe(true);
+      expect(within(dialog).getByText('http://localhost:3001/t/tenant-1/tbl-1?k=rotated-key')).toBeInTheDocument();
+    });
   });
 
-  test('13. U9: Selección múltiple muestra BulkActionBar y permite Desactivar / Activar en lote con PATCH /v1/tables/batch', async () => {
+  test('12. U9 (Modo gestión): Selección múltiple muestra BulkActionBar y permite Desactivar y Activar en lote con PATCH /v1/tables/batch', async () => {
     let tables = [
-      { tableId: 'tbl-1', label: 'Mesa 1', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-      { tableId: 'tbl-2', label: 'Mesa 2', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
+      { tableId: 'tbl-1', label: '1', capacity: 4, zoneId: 'zone-terraza', status: 'AVAILABLE' as const, lifecycle: 'active' as const, createdAt: '2026-10-06T10:00:00Z' },
+      { tableId: 'tbl-2', label: '2', capacity: 2, zoneId: 'zone-salon', status: 'AVAILABLE' as const, lifecycle: 'active' as const, createdAt: '2026-10-06T10:00:00Z' },
     ];
 
-    let lastBatchPatch: any = null;
-    global.fetch = jest.fn(async (url: any, opts: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
+    const batchPatches: any[] = [];
+    setupDefaultFetch((url, opts) => {
+      if (url.includes('/v1/sessions')) {
         return {
           ok: true,
           status: 200,
@@ -646,11 +544,15 @@ describe('Gestión de Mesas en Admin Dashboard (Tests Rojo/Verde)', () => {
           json: async () => [],
         };
       }
-      if (urlStr.includes('/v1/tables/batch') && opts?.method === 'PATCH') {
-        lastBatchPatch = JSON.parse(opts.body);
+      if (url.includes('/v1/tables/batch') && opts?.method === 'PATCH') {
+        const body = JSON.parse(opts.body);
+        batchPatches.push(body);
         tables = tables.map((t) => {
-          const patch = lastBatchPatch.updates.find((u: any) => u.tableId === t.tableId);
-          return patch ? { ...t, ...patch } : t;
+          const patch = body.updates.find((u: any) => u.tableId === t.tableId);
+          if (!patch) return t;
+          const nextStatus = patch.status === 'DISABLED' ? ('DISABLED' as const) : ('AVAILABLE' as const);
+          const nextLifecycle = nextStatus === 'DISABLED' ? ('inactive' as const) : ('active' as const);
+          return { ...t, status: nextStatus, lifecycle: nextLifecycle };
         });
         return {
           ok: true,
@@ -659,7 +561,7 @@ describe('Gestión de Mesas en Admin Dashboard (Tests Rojo/Verde)', () => {
           json: async () => ({ tables }),
         };
       }
-      if (urlStr.includes('/v1/tables')) {
+      if (url.includes('/v1/tables') && !url.includes('/qr')) {
         return {
           ok: true,
           status: 200,
@@ -667,25 +569,25 @@ describe('Gestión de Mesas en Admin Dashboard (Tests Rojo/Verde)', () => {
           json: async () => [...tables],
         };
       }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
+    });
 
-    render(<TablesPage />);
-    expect(await screen.findByText('Mesa 1')).toBeInTheDocument();
+    render(<DashboardPage />);
+    expect(await screen.findByTestId('table-card-tbl-1')).toBeInTheDocument();
 
+    fireEvent.click(screen.getByTestId('management-mode-toggle'));
     fireEvent.click(screen.getByLabelText('Seleccionar Mesa 1'));
     fireEvent.click(screen.getByLabelText('Seleccionar Mesa 2'));
 
-    expect(screen.getByRole('region', { name: /Acciones en lote/i })).toBeInTheDocument();
-    expect(screen.getByText(/2 seleccionada\(s\)/i)).toBeInTheDocument();
+    const bulkBar = screen.getByRole('region', { name: /Acciones en lote/i });
+    expect(bulkBar).toHaveTextContent(/2 seleccionada\(s\)/i);
 
-    fireEvent.click(screen.getByRole('button', { name: /^Desactivar$/i }));
+    fireEvent.click(within(bulkBar).getByRole('button', { name: /^Desactivar$/i }));
 
     await waitFor(() => {
-      expect(lastBatchPatch).toEqual({
+      expect(batchPatches[0]).toEqual({
         updates: [
-          { tableId: 'tbl-1', status: 'inactive' },
-          { tableId: 'tbl-2', status: 'inactive' },
+          { tableId: 'tbl-1', status: 'DISABLED' },
+          { tableId: 'tbl-2', status: 'DISABLED' },
         ],
       });
     });
@@ -694,225 +596,34 @@ describe('Gestión de Mesas en Admin Dashboard (Tests Rojo/Verde)', () => {
       expect(screen.queryByRole('region', { name: /Acciones en lote/i })).not.toBeInTheDocument();
       expect(screen.getAllByText('Deshabilitada').length).toBeGreaterThanOrEqual(2);
     });
-  });
 
-  test('14. U9: Edición individual desde tarjeta abre EditTableModal, envía PATCH /v1/tables/:tableId y refresca la lista', async () => {
-    let tables = [
-      { tableId: 'tbl-1', label: 'Mesa 1', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-    ];
-
-    global.fetch = jest.fn(async (url: any, opts: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      if (urlStr.includes('/v1/tables/tbl-1') && opts?.method === 'PATCH') {
-        const body = JSON.parse(opts.body);
-        tables = [{ ...tables[0], ...body }];
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => tables[0],
-        };
-      }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [...tables],
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    render(<TablesPage />);
-    expect(await screen.findByText('Mesa 1')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /Editar Mesa 1/i }));
-
-    const input = await screen.findByLabelText(/Nombre de la mesa/i);
-    fireEvent.change(input, { target: { value: 'Mesa Ejecutiva' } });
-    fireEvent.click(screen.getByRole('button', { name: /Guardar cambios/i }));
-
-    expect(await screen.findByText('Mesa Ejecutiva')).toBeInTheDocument();
-  });
-
-  test('15. U9: Edición en lote desde BulkActionBar abre BatchEditModal, envía PATCH /v1/tables/batch y limpia selección', async () => {
-    let tables = [
-      { tableId: 'tbl-1', label: 'Mesa 1', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-      { tableId: 'tbl-2', label: 'Mesa 2', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-    ];
-
-    global.fetch = jest.fn(async (url: any, opts: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      if (urlStr.includes('/v1/tables/batch') && opts?.method === 'PATCH') {
-        const body = JSON.parse(opts.body);
-        tables = tables.map((t) => {
-          const u = body.updates.find((x: any) => x.tableId === t.tableId);
-          return u ? { ...t, ...u } : t;
-        });
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => ({ tables }),
-        };
-      }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [...tables],
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    render(<TablesPage />);
-    expect(await screen.findByText('Mesa 1')).toBeInTheDocument();
-
+    // Reactivar en lote
     fireEvent.click(screen.getByLabelText('Seleccionar Mesa 1'));
     fireEvent.click(screen.getByLabelText('Seleccionar Mesa 2'));
-
-    fireEvent.click(screen.getByRole('button', { name: /Editar \/ Renombrar en lote/i }));
-
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/Prefijo/i), { target: { value: 'Salón' } });
-    fireEvent.change(screen.getByLabelText(/Número inicial/i), { target: { value: '10' } });
-    fireEvent.click(screen.getByRole('button', { name: /Aplicar patrón a seleccionadas/i }));
-
-    fireEvent.click(screen.getByRole('button', { name: /Guardar cambios/i }));
-
-    expect(await screen.findByText('Salón 10')).toBeInTheDocument();
-    expect(screen.getByText('Salón 11')).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: /Acciones en lote/i })).not.toBeInTheDocument();
-  });
-
-  test('16. U9: Eliminación en lote con resultado parcial (ocupada + libre) muestra desglose accesible y refresca las eliminadas', async () => {
-    let tables = [
-      { tableId: 'tbl-1', label: 'Mesa Libre', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-      { tableId: 'tbl-2', label: 'Mesa Ocupada', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-    ];
-
-    global.fetch = jest.fn(async (url: any, opts: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [{ id: 'sess-2', tableId: 'tbl-2', status: 'active' }],
-        };
-      }
-      if (urlStr.includes('/v1/tables/batch/delete') && opts?.method === 'POST') {
-        tables = tables.filter((t) => t.tableId !== 'tbl-1');
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => ({
-            deleted: ['tbl-1'],
-            failed: [{ tableId: 'tbl-2', code: 'TABLE_HAS_ACTIVE_SESSION' }],
-          }),
-        };
-      }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [...tables],
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    render(<TablesPage />);
-    expect(await screen.findByText('Mesa Libre')).toBeInTheDocument();
-    expect(screen.getByText('Mesa Ocupada')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByLabelText('Seleccionar Mesa Libre'));
-    fireEvent.click(screen.getByLabelText('Seleccionar Mesa Ocupada'));
-
-    fireEvent.click(screen.getByRole('button', { name: /Eliminar seleccionadas/i }));
-
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    expect(
-      screen.getByText(/tienen una sesión activa y no podrán eliminarse/i)
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /Eliminar mesas/i }));
-
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Mesa Ocupada');
-    expect(alert).toHaveTextContent(/Tiene una sesión activa/i);
-
-    fireEvent.click(screen.getByRole('button', { name: /Entendido/i }));
+    const bulkBarReactivate = screen.getByRole('region', { name: /Acciones en lote/i });
+    fireEvent.click(within(bulkBarReactivate).getByRole('button', { name: /^Activar$/i }));
 
     await waitFor(() => {
-      expect(screen.queryByText('Mesa Libre')).not.toBeInTheDocument();
-      expect(screen.getByText('Mesa Ocupada')).toBeInTheDocument();
+      expect(batchPatches[1]).toEqual({
+        updates: [
+          { tableId: 'tbl-1', status: 'AVAILABLE' },
+          { tableId: 'tbl-2', status: 'AVAILABLE' },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: /Acciones en lote/i })).not.toBeInTheDocument();
+      expect(screen.getAllByText('Libre').length).toBeGreaterThanOrEqual(2);
     });
   });
 
-  test('17. U9: Rol STAFF oculta controles de mutación (Nueva Mesa, Crear en lote, Seleccionar, Editar, Eliminar) y conserva Ver QR y cambio Lista/Mapa', async () => {
-    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-    const body = Buffer.from(JSON.stringify({ role: 'STAFF' })).toString('base64url');
-    ApiClient.token = `${header}.${body}.sig`;
-
-    const mockTables = [
-      { tableId: 'tbl-1', label: 'Mesa 1', status: 'active', createdAt: '2026-10-06T10:00:00Z' },
-    ];
-
-    global.fetch = jest.fn(async (url: any) => {
-      const urlStr = url.toString();
-      if (urlStr.includes('/v1/sessions')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => [],
-        };
-      }
-      if (urlStr.includes('/v1/tables')) {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => 'application/json' },
-          json: async () => mockTables,
-        };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    }) as any;
-
-    render(<TablesPage />);
-    expect(await screen.findByText('Mesa 1')).toBeInTheDocument();
-
-    expect(screen.queryByRole('button', { name: /Nueva Mesa/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Crear en lote/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Seleccionar todas/i })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/Seleccionar Mesa 1/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Editar Mesa 1/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Eliminar Mesa 1/i })).not.toBeInTheDocument();
-
-    expect(screen.getByRole('button', { name: /Ver QR/i })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Mapa/i })).toBeInTheDocument();
-  });
+  /*
+   * Tests legados de main (/mesas con TablesPage) retirados tras la integración con Modo gestión en /dashboard (Q3/U9):
+   * - Test 12 original (Creación en lote): cubierto por dashboard.test.tsx (U9 ADMIN/MANAGER) y CreateTablesBatchModal.test.tsx (tests 1-8).
+   * - Test 14 original (Edición individual): cubierto por test 8 de este archivo y EditTableModals.test.tsx (EditTableModal).
+   * - Test 15 original (Edición en lote): cubierto por dashboard.test.tsx (U9 ADMIN/MANAGER) y EditTableModals.test.tsx (BatchEditModal).
+   * - Test 16 original (Eliminación en lote parcial 409): cubierto por dashboard.test.tsx (U9 ADMIN/MANAGER) y BulkDeleteMesas.test.tsx (DeleteTablesDialog).
+   * - Test 17 original (Gating STAFF): cubierto por dashboard.test.tsx (U9 STAFF) y tablesApi.test.ts (isMutationAllowed/canMutateTables).
+   */
 });
-

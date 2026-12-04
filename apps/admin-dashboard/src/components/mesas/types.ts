@@ -1,10 +1,15 @@
+import type { TableLifecycle, TableStatus } from '@packages/shared-types';
+
 export const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export interface TableItem {
   tableId: string;
   label: string;
-  status: string;
+  status: TableStatus | string;
+  lifecycle?: TableLifecycle;
+  zoneId?: string;
+  capacity?: number;
   createdAt: string;
   updatedAt?: string;
   deletedAt?: string;
@@ -24,7 +29,7 @@ export interface SessionItem {
 }
 
 export interface TableStatusInfo {
-  label: 'Deshabilitada' | 'Ocupada' | 'Disponible';
-  tone: 'neutral' | 'error' | 'ok';
-  slotStatus: 'deshabilitada' | 'ocupada' | 'libre';
+  label: 'Deshabilitada' | 'Ocupada' | 'Reservada' | 'Disponible';
+  tone: 'neutral' | 'error' | 'warning' | 'ok';
+  slotStatus: 'deshabilitada' | 'ocupada' | 'reservada' | 'libre';
 }

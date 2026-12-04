@@ -128,6 +128,7 @@ exports.Prisma.CategoryScalarFieldEnum = {
   name: 'name',
   sortOrder: 'sortOrder',
   isActive: 'isActive',
+  destination: 'destination',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt'
 };
@@ -142,6 +143,7 @@ exports.Prisma.ProductScalarFieldEnum = {
   imageUrl: 'imageUrl',
   isAvailable: 'isAvailable',
   sortOrder: 'sortOrder',
+  prepTimeMinutes: 'prepTimeMinutes',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt'
 };

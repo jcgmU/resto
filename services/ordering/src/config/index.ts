@@ -1,5 +1,8 @@
 import dotenv from 'dotenv';
+import { requireJwtSecret } from './requireJwtSecret';
 dotenv.config();
+
+export { requireJwtSecret };
 
 export const config = {
   port: parseInt(process.env.ORDERING_PORT || '4004', 10),
@@ -14,5 +17,9 @@ export const config = {
   cartTtlSeconds: parseInt(process.env.CART_TTL_SECONDS || '14400', 10),
   cartPollIntervalMs: parseInt(process.env.CART_POLL_INTERVAL_MS || '5000', 10),
   serviceCallTtlSeconds: parseInt(process.env.SERVICE_CALL_TTL_SECONDS || '7200', 10),
-  jwtSecret: process.env.JWT_SECRET || 'super-secret-jwt-key-oleada-0',
+  identityInternalUrl:
+    process.env.IDENTITY_INTERNAL_URL ||
+    process.env.IDENTITY_URL ||
+    'http://localhost:4001',
+  jwtSecret: requireJwtSecret(),
 };

@@ -13,27 +13,40 @@ const ROOT_DIR = path.resolve(__dirname, '../../..');
 const HARNESS_SCRIPT = path.resolve(ROOT_DIR, 'scripts/test-hardening.mjs');
 
 describe('Gateway Real Configuration and Health Check', () => {
-  it('responds with 200 and healthy status on /health via supertest', async () => {
+  it('responds with 200 and live status on /health and /health/live via supertest, and /health/ready reports downstream status', async () => {
     const app = createApp();
     const res = await request(app).get('/health');
     expect(res.status).toBe(200);
-    expect(res.body.status).toBe('ok');
-    expect(res.body.services.gateway).toBe('ok');
+    expect(res.body).toEqual({ status: 'live' });
+
+    const liveRes = await request(app).get('/health/live');
+    expect(liveRes.status).toBe(200);
+    expect(liveRes.body).toEqual({ status: 'live' });
+
+    const readyRes = await request(app).get('/health/ready');
+    expect([200, 503]).toContain(readyRes.status);
+    expect(['ready', 'unready']).toContain(readyRes.body.status);
+    expect(readyRes.body.services).toBeDefined();
   });
 
   if (process.env.GATEWAY_URL) {
-    it('responds with 200 on running gateway instance', async () => {
-      const response = await fetch(`${process.env.GATEWAY_URL}/health`);
-      expect(response.status).toBe(200);
-      const data = await response.json();
-      expect(data.status).toBe('ok');
+    it('responds with 200 on running gateway instance /health/live and /health/ready', async () => {
+      const liveResponse = await fetch(`${process.env.GATEWAY_URL}/health/live`);
+      expect(liveResponse.status).toBe(200);
+      const liveData = await liveResponse.json();
+      expect(liveData.status).toBe('live');
+
+      const readyResponse = await fetch(`${process.env.GATEWAY_URL}/health/ready`);
+      expect(readyResponse.status).toBe(200);
+      const readyData = await readyResponse.json();
+      expect(readyData.status).toBe('ready');
     });
   }
 });
 
 describe('Harness Hardening (U0-R7)', () => {
-  it('waitForHttp rejects 404, 500, and 200 without status:"ok", and accepts 200 with {"status":"ok"}', async () => {
-    let mode: '404' | '500' | 'bad-body' | 'ok' = '404';
+  it('waitForHttp rejects 404, 500, and invalid 200 bodies, and accepts ok/live/ready statuses', async () => {
+    let mode: '404' | '500' | 'bad-body' | 'unready' | 'ok' | 'live' | 'ready' = '404';
     const server = http.createServer((_req, res) => {
       if (mode === '404') {
         res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -44,9 +57,12 @@ describe('Harness Hardening (U0-R7)', () => {
       } else if (mode === 'bad-body') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ status: 'error' }));
+      } else if (mode === 'unready') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'unready' }));
       } else {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ status: 'ok' }));
+        res.end(JSON.stringify({ status: mode }));
       }
     });
 
@@ -79,10 +95,19 @@ describe('Harness Hardening (U0-R7)', () => {
       mode = 'bad-body';
       expect(await runWaitForHttp(600)).toBe(false);
 
+      mode = 'unready';
+      expect(await runWaitForHttp(600)).toBe(false);
+
       mode = '500';
       expect(await runWaitForHttp(600)).toBe(false);
 
       mode = 'ok';
+      expect(await runWaitForHttp(2000)).toBe(true);
+
+      mode = 'live';
+      expect(await runWaitForHttp(2000)).toBe(true);
+
+      mode = 'ready';
       expect(await runWaitForHttp(2000)).toBe(true);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -95,6 +120,7 @@ describe('Harness Hardening (U0-R7)', () => {
     const fakeBinDir = fs.mkdtempSync(path.join(os.tmpdir(), 'resto-fake-docker-'));
     const dockerLogFile = path.join(fakeBinDir, 'docker-calls.log');
     const fakeDockerBin = path.join(fakeBinDir, 'docker');
+    const fakeDockerCmd = path.join(fakeBinDir, 'docker.cmd');
 
     fs.writeFileSync(
       fakeDockerBin,
@@ -109,6 +135,18 @@ describe('Harness Hardening (U0-R7)', () => {
       { encoding: 'utf8', mode: 0o755 }
     );
 
+    fs.writeFileSync(
+      fakeDockerCmd,
+      [
+        '@echo off',
+        `echo %*>> "${dockerLogFile}"`,
+        'echo %* | findstr /C:"up -d --wait" >nul',
+        'if %errorlevel%==0 exit /b 1',
+        'exit /b 0',
+      ].join('\r\n'),
+      { encoding: 'utf8' }
+    );
+
     try {
       let cliExitedNonZero = false;
       let stdout = '';
@@ -117,7 +155,7 @@ describe('Harness Hardening (U0-R7)', () => {
           cwd: ROOT_DIR,
           env: {
             ...process.env,
-            PATH: `${fakeBinDir}:${process.env.PATH || ''}`,
+            PATH: `${fakeBinDir}${path.delimiter}${process.env.PATH || ''}`,
             HARNESS_PROJECT_NAME: decoyProject,
             HARNESS_COMPOSE_FILE: decoyCompose,
           },

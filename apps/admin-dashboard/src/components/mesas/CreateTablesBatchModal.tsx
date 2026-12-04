@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { TabsPill } from '@packages/ui-components';
+import type { ZoneDTO } from '@packages/shared-types';
 import { createTablesBatch } from '../../lib/tablesApi';
 import { FOCUSABLE_SELECTOR, type TableItem } from './types';
 
@@ -8,11 +9,21 @@ export interface CreateTablesBatchModalProps {
   onClose: () => void;
   onSuccess: (createdTables: TableItem[]) => void | Promise<void>;
   existingTables?: TableItem[];
+  zones?: ZoneDTO[];
+  defaultZoneId?: string;
 }
 
 type BatchMode = 'prefix' | 'custom';
 
-const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/;
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if ((code >= 0 && code <= 31) || code === 127) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function normalizeLabelKey(raw: string): string {
   return raw.trim().normalize('NFC').toLocaleLowerCase('es');
@@ -23,6 +34,8 @@ export function CreateTablesBatchModal({
   onClose,
   onSuccess,
   existingTables = [],
+  zones = [],
+  defaultZoneId,
 }: CreateTablesBatchModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
 
@@ -31,22 +44,33 @@ export function CreateTablesBatchModal({
   const [countRaw, setCountRaw] = useState<string>('5');
   const [startRaw, setStartRaw] = useState<string>('1');
   const [customText, setCustomText] = useState<string>('');
+  const [zoneId, setZoneId] = useState<string>('');
+  const [capacityRaw, setCapacityRaw] = useState<string>('4');
   const [creating, setCreating] = useState<boolean>(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [serverConflictKeys, setServerConflictKeys] = useState<Set<string>>(new Set());
+  const wasOpenRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (open) {
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (justOpened) {
       setMode('prefix');
       setPrefix('Mesa');
       setCountRaw('5');
       setStartRaw('1');
       setCustomText('');
+      const initialZone =
+        defaultZoneId && zones.some((z) => z.id === defaultZoneId)
+          ? defaultZoneId
+          : zones[0]?.id ?? '';
+      setZoneId(initialZone);
+      setCapacityRaw('4');
       setCreating(false);
       setServerError(null);
       setServerConflictKeys(new Set());
     }
-  }, [open]);
+  }, [open, zones, defaultZoneId]);
 
   useEffect(() => {
     if (!open) return;
@@ -92,7 +116,7 @@ export function CreateTablesBatchModal({
   const existingKeySet = useMemo(() => {
     const keys = new Set<string>();
     for (const t of existingTables) {
-      if (t.status === 'deleted') continue;
+      if (t.status === 'deleted' || t.lifecycle === 'deleted') continue;
       if (typeof t.label === 'string' && t.label.trim()) {
         keys.add(normalizeLabelKey(t.label));
       }
@@ -104,22 +128,41 @@ export function CreateTablesBatchModal({
     const trimmedPrefix = prefix.trim().normalize('NFC');
     const parsedCount = Number(countRaw);
     const parsedStart = startRaw.trim() === '' ? NaN : Number(startRaw);
+    const trimmedZoneId = zoneId.trim();
+    const parsedCapacity = capacityRaw.trim() === '' ? NaN : Number(capacityRaw);
 
     let labels: string[] = [];
     let validationError: string | null = null;
 
+    if (!trimmedZoneId) {
+      validationError =
+        zones.length === 0
+          ? 'Crea al menos una zona antes de crear mesas en lote.'
+          : 'Debes seleccionar una zona para las mesas.';
+    } else if (!Number.isInteger(parsedCapacity) || parsedCapacity < 1) {
+      validationError = 'La capacidad debe ser un número entero positivo.';
+    }
+
     if (mode === 'prefix') {
-      if (!trimmedPrefix) {
+      if (!validationError && !trimmedPrefix) {
         validationError = 'El prefijo es obligatorio.';
       } else if (
-        !Number.isInteger(parsedCount) ||
-        parsedCount < 1 ||
-        parsedCount > 50
+        !validationError &&
+        (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 50)
       ) {
         validationError = 'La cantidad debe ser un número entero entre 1 y 50.';
-      } else if (!Number.isInteger(parsedStart) || parsedStart < 0) {
+      } else if (!validationError && (!Number.isInteger(parsedStart) || parsedStart < 0)) {
         validationError = 'El número inicial debe ser un entero mayor o igual a 0.';
-      } else {
+      }
+
+      if (
+        trimmedPrefix &&
+        Number.isInteger(parsedCount) &&
+        parsedCount >= 1 &&
+        parsedCount <= 50 &&
+        Number.isInteger(parsedStart) &&
+        parsedStart >= 0
+      ) {
         labels = Array.from(
           { length: parsedCount },
           (_, i) => `${trimmedPrefix} ${parsedStart + i}`
@@ -131,9 +174,9 @@ export function CreateTablesBatchModal({
         .map((line) => line.trim().normalize('NFC'))
         .filter((line) => line.length > 0);
 
-      if (labels.length === 0) {
+      if (!validationError && labels.length === 0) {
         validationError = 'Ingresa al menos 1 etiqueta (máximo 50).';
-      } else if (labels.length > 50) {
+      } else if (!validationError && labels.length > 50) {
         validationError = 'Solo puedes crear hasta 50 mesas por lote.';
       }
     }
@@ -148,7 +191,7 @@ export function CreateTablesBatchModal({
       if (lbl.length < 1 || lbl.length > 40) {
         invalidLabelError =
           'Cada nombre de mesa debe tener entre 1 y 40 caracteres.';
-      } else if (CONTROL_CHARS_RE.test(lbl)) {
+      } else if (hasControlChars(lbl)) {
         invalidLabelError =
           'Los nombres de mesa no pueden contener caracteres de control.';
       }
@@ -179,6 +222,9 @@ export function CreateTablesBatchModal({
 
     const isValid =
       !validationError &&
+      trimmedZoneId.length > 0 &&
+      Number.isInteger(parsedCapacity) &&
+      parsedCapacity >= 1 &&
       labels.length >= 1 &&
       labels.length <= 50 &&
       conflictKeySet.size === 0;
@@ -188,11 +234,13 @@ export function CreateTablesBatchModal({
       trimmedPrefix,
       parsedCount,
       parsedStart,
+      trimmedZoneId,
+      parsedCapacity,
       validationError,
       conflictKeySet,
       isValid,
     };
-  }, [mode, prefix, countRaw, startRaw, customText, existingKeySet]);
+  }, [mode, prefix, countRaw, startRaw, customText, zoneId, capacityRaw, zones.length, existingKeySet]);
 
   if (!open) return null;
 
@@ -216,9 +264,13 @@ export function CreateTablesBatchModal({
               prefix: analysis.trimmedPrefix,
               count: analysis.parsedCount,
               start: analysis.parsedStart,
+              zoneId: analysis.trimmedZoneId,
+              capacity: analysis.parsedCapacity,
             }
           : {
               labels: analysis.labels,
+              zoneId: analysis.trimmedZoneId,
+              capacity: analysis.parsedCapacity,
             };
 
       const res = await createTablesBatch(payload);
@@ -251,7 +303,7 @@ export function CreateTablesBatchModal({
 
   const showClientValidationAlert =
     Boolean(analysis.validationError) &&
-    (mode === 'prefix' || customText.trim().length > 0);
+    (mode === 'prefix' || customText.trim().length > 0 || !zoneId.trim());
   const activeAlert =
     serverError ?? (showClientValidationAlert ? analysis.validationError : null);
 
@@ -296,23 +348,26 @@ export function CreateTablesBatchModal({
       style={{
         position: 'fixed',
         inset: 0,
-        backgroundColor: 'color-mix(in srgb, var(--bento-tinta) 45%, transparent)',
+        backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
+        backdropFilter: 'blur(4px)',
+        WebkitBackdropFilter: 'blur(4px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 50,
+        zIndex: 1000,
         padding: '16px',
       }}
     >
       <div
         style={{
-          backgroundColor: 'var(--bento-papel)',
+          backgroundColor: 'var(--bento-card-bg-solid)',
           color: 'var(--bento-text)',
           padding: '24px',
           borderRadius: 'var(--bento-card-radius)',
           width: '100%',
           maxWidth: '520px',
           border: '1px solid var(--bento-border)',
+          boxShadow: 'var(--bento-card-shadow)',
           maxHeight: '90vh',
           overflowY: 'auto',
         }}
@@ -322,8 +377,9 @@ export function CreateTablesBatchModal({
           style={{
             margin: '0 0 16px 0',
             fontSize: '1.25rem',
-            fontWeight: 700,
-            color: 'var(--bento-text)',
+            fontWeight: 600,
+            fontFamily: 'var(--bento-font-heading)',
+            color: 'var(--bento-text-strong)',
           }}
         >
           Crear varias mesas
@@ -350,9 +406,9 @@ export function CreateTablesBatchModal({
             aria-live="assertive"
             style={{
               padding: '10px 14px',
-              backgroundColor: 'var(--bento-papel)',
-              color: 'var(--bento-destructive)',
-              border: '1px solid var(--bento-destructive)',
+              backgroundColor: 'var(--bento-note-item-bg)',
+              color: 'var(--bento-status-occupied-text)',
+              border: '1px solid var(--bento-status-occupied)',
               borderRadius: 'var(--bento-inner-radius)',
               marginBottom: '16px',
               fontSize: '0.875rem',
@@ -362,7 +418,95 @@ export function CreateTablesBatchModal({
           </div>
         )}
 
-        <form onSubmit={handleSubmit}>
+        <form noValidate onSubmit={handleSubmit}>
+          {/* Zona común (obligatoria) y Capacidad */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 140px',
+              gap: '12px',
+              marginBottom: '16px',
+            }}
+          >
+            <div>
+              <label
+                htmlFor="batch-zone-select"
+                style={{
+                  display: 'block',
+                  marginBottom: '6px',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  color: 'var(--bento-text)',
+                }}
+              >
+                Zona (obligatoria)
+              </label>
+              <select
+                id="batch-zone-select"
+                value={zoneId}
+                onChange={(e) => {
+                  setZoneId(e.target.value);
+                  clearServerStatus();
+                }}
+                required
+                style={{
+                  width: '100%',
+                  padding: '10px 14px',
+                  borderRadius: 'var(--bento-inner-radius)',
+                  border: '1px solid var(--bento-border)',
+                  backgroundColor: 'var(--bento-subtle)',
+                  color: 'var(--bento-text)',
+                  fontSize: '0.95rem',
+                  boxSizing: 'border-box',
+                  fontFamily: 'var(--bento-font-body)',
+                }}
+              >
+                <option value="">-- Seleccionar zona --</option>
+                {zones.map((z) => (
+                  <option key={z.id} value={z.id}>
+                    {z.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="batch-capacity-input"
+                style={{
+                  display: 'block',
+                  marginBottom: '6px',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  color: 'var(--bento-text)',
+                }}
+              >
+                Capacidad (puestos)
+              </label>
+              <input
+                id="batch-capacity-input"
+                type="number"
+                min={1}
+                value={capacityRaw}
+                onChange={(e) => {
+                  setCapacityRaw(e.target.value);
+                  clearServerStatus();
+                }}
+                style={{
+                  width: '100%',
+                  padding: '10px 14px',
+                  borderRadius: 'var(--bento-inner-radius)',
+                  border: '1px solid var(--bento-border)',
+                  backgroundColor: 'var(--bento-subtle)',
+                  color: 'var(--bento-text)',
+                  fontSize: '0.95rem',
+                  boxSizing: 'border-box',
+                  fontFamily: 'var(--bento-font-body)',
+                }}
+              />
+            </div>
+          </div>
+
           {mode === 'prefix' ? (
             <div
               id="tabpanel-prefix"
@@ -400,10 +544,11 @@ export function CreateTablesBatchModal({
                     padding: '10px 14px',
                     borderRadius: 'var(--bento-inner-radius)',
                     border: '1px solid var(--bento-border)',
-                    backgroundColor: 'var(--bento-papel)',
+                    backgroundColor: 'var(--bento-subtle)',
                     color: 'var(--bento-text)',
                     fontSize: '0.95rem',
                     boxSizing: 'border-box',
+                    fontFamily: 'var(--bento-font-body)',
                   }}
                 />
               </div>
@@ -436,10 +581,11 @@ export function CreateTablesBatchModal({
                     padding: '10px 14px',
                     borderRadius: 'var(--bento-inner-radius)',
                     border: '1px solid var(--bento-border)',
-                    backgroundColor: 'var(--bento-papel)',
+                    backgroundColor: 'var(--bento-subtle)',
                     color: 'var(--bento-text)',
                     fontSize: '0.95rem',
                     boxSizing: 'border-box',
+                    fontFamily: 'var(--bento-font-body)',
                   }}
                 />
               </div>
@@ -471,10 +617,11 @@ export function CreateTablesBatchModal({
                     padding: '10px 14px',
                     borderRadius: 'var(--bento-inner-radius)',
                     border: '1px solid var(--bento-border)',
-                    backgroundColor: 'var(--bento-papel)',
+                    backgroundColor: 'var(--bento-subtle)',
                     color: 'var(--bento-text)',
                     fontSize: '0.95rem',
                     boxSizing: 'border-box',
+                    fontFamily: 'var(--bento-font-body)',
                   }}
                 />
               </div>
@@ -510,11 +657,12 @@ export function CreateTablesBatchModal({
                   padding: '10px 14px',
                   borderRadius: 'var(--bento-inner-radius)',
                   border: '1px solid var(--bento-border)',
-                  backgroundColor: 'var(--bento-papel)',
+                  backgroundColor: 'var(--bento-subtle)',
                   color: 'var(--bento-text)',
                   fontSize: '0.95rem',
                   boxSizing: 'border-box',
                   resize: 'vertical',
+                  fontFamily: 'var(--bento-font-body)',
                 }}
               />
             </div>
@@ -524,7 +672,7 @@ export function CreateTablesBatchModal({
             data-testid="batch-preview"
             style={{
               padding: '12px',
-              backgroundColor: 'var(--bento-hueso)',
+              backgroundColor: 'var(--bento-subtle)',
               borderRadius: 'var(--bento-inner-radius)',
               border: '1px solid var(--bento-border)',
               marginBottom: '20px',
@@ -575,12 +723,14 @@ export function CreateTablesBatchModal({
                         borderRadius: 'var(--bento-pill-radius)',
                         fontSize: '0.8rem',
                         fontWeight: 600,
-                        backgroundColor: 'var(--bento-papel)',
+                        backgroundColor: isConflict
+                          ? 'var(--bento-status-occupied-bg)'
+                          : 'var(--bento-card-bg-solid)',
                         color: isConflict
-                          ? 'var(--bento-destructive)'
+                          ? 'var(--bento-status-occupied-text)'
                           : 'var(--bento-text)',
                         border: isConflict
-                          ? '1px solid var(--bento-destructive)'
+                          ? '1px solid var(--bento-status-occupied)'
                           : '1px solid var(--bento-border)',
                       }}
                     >
@@ -599,12 +749,13 @@ export function CreateTablesBatchModal({
               style={{
                 minHeight: '44px',
                 padding: '0 18px',
-                backgroundColor: 'transparent',
+                backgroundColor: 'var(--bento-card-bg-solid)',
                 color: 'var(--bento-text)',
                 border: '1px solid var(--bento-border)',
                 borderRadius: 'var(--bento-pill-radius)',
                 cursor: 'pointer',
                 fontWeight: 600,
+                fontFamily: 'var(--bento-font-body)',
               }}
             >
               Cancelar
@@ -615,13 +766,14 @@ export function CreateTablesBatchModal({
               style={{
                 minHeight: '44px',
                 padding: '0 20px',
-                backgroundColor: 'var(--bento-tinta)',
-                color: 'var(--bento-papel)',
-                border: '1px solid var(--bento-tinta)',
+                backgroundColor: 'var(--bento-primary)',
+                color: 'var(--bento-card-bg-solid)',
+                border: '1px solid var(--bento-primary)',
                 borderRadius: 'var(--bento-pill-radius)',
                 cursor: !analysis.isValid || creating ? 'not-allowed' : 'pointer',
                 opacity: !analysis.isValid || creating ? 0.6 : 1,
                 fontWeight: 600,
+                fontFamily: 'var(--bento-font-body)',
               }}
             >
               {creating ? 'Creando...' : 'Crear mesas'}

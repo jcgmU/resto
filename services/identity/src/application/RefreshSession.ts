@@ -6,7 +6,7 @@ import {
   TokenIssuer,
   DomainError,
 } from '@packages/shared-types';
-import { hashRefreshToken } from '../infrastructure/security/JwtTokenIssuer';
+import { hashRefreshToken } from '../infrastructure/security/tokenHash';
 
 export class RefreshSessionUseCaseImpl implements RefreshSessionUseCase {
   constructor(
@@ -16,21 +16,22 @@ export class RefreshSessionUseCaseImpl implements RefreshSessionUseCase {
   ) {}
 
   async execute(input: { refreshToken: string }): Promise<AuthTokens> {
-    if (!input.refreshToken) {
+    if (!input || !input.refreshToken || typeof input.refreshToken !== 'string') {
       throw new DomainError('INVALID_CREDENTIALS', 'Token de refresco requerido');
     }
 
     const tokenHash = hashRefreshToken(input.refreshToken);
-    const valid = await this.refreshTokenRepo.findValidByHash(tokenHash);
-    if (!valid) {
-      throw new DomainError('INVALID_CREDENTIALS', 'Token de refresco inválido o expirado');
-    }
+    const newRefresh = this.tokenIssuer.generateRefreshToken();
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
-    // Atomic rotation: revoke old token
-    await this.refreshTokenRepo.revoke(valid.id);
+    const { userId } = await this.refreshTokenRepo.rotate(tokenHash, {
+      tokenHash: newRefresh.hash,
+      expiresAt,
+    });
 
-    const user = await this.userRepo.findById(valid.userId);
+    const user = await this.userRepo.findById(userId);
     if (!user || user.status !== 'ACTIVE') {
+      await this.refreshTokenRepo.revokeAllForUser?.(userId);
       throw new DomainError('INVALID_CREDENTIALS', 'Sesión inválida o usuario inactivo');
     }
 
@@ -39,11 +40,8 @@ export class RefreshSessionUseCaseImpl implements RefreshSessionUseCase {
       tenantId: user.tenantId,
       role: user.role,
       email: user.email,
+      displayName: user.displayName || user.email,
     });
-
-    const newRefresh = this.tokenIssuer.generateRefreshToken();
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    await this.refreshTokenRepo.save(user.id, newRefresh.hash, expiresAt);
 
     return {
       accessToken,
