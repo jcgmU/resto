@@ -54,11 +54,14 @@ interface CapturedRequest {
 interface MockServerOptions {
   initialCartBySession?: Record<string, MockCartLine[]>;
   staffOpenSessionId?: string;
+  staffOpenSessionByTable?: Record<string, string>;
   confirmFailuresRemaining?: number;
   failItemProductIdsOnce?: string[];
   failCartGet?: boolean;
   failCartDelete?: boolean;
   failCartPatch?: boolean;
+  offline?: boolean;
+  cartGetDelayMs?: number;
 }
 
 function createMockServer(options: MockServerOptions = {}) {
@@ -68,6 +71,14 @@ function createMockServer(options: MockServerOptions = {}) {
     cartsBySession[sid] = items.map((i) => ({ ...i }));
   }
 
+  const config = {
+    offline: Boolean(options.offline),
+    cartGetDelayMs: options.cartGetDelayMs ?? 0,
+    failCartGet: Boolean(options.failCartGet),
+    failCartDelete: Boolean(options.failCartDelete),
+    failCartPatch: Boolean(options.failCartPatch),
+  };
+  const confirmedCarts: MockCartLine[][] = [];
   let confirmFailuresRemaining = options.confirmFailuresRemaining ?? 0;
   const failOnceSet = new Set(options.failItemProductIdsOnce || []);
   let itemSeq = 1;
@@ -140,6 +151,14 @@ function createMockServer(options: MockServerOptions = {}) {
 
     captured.push({ url: urlStr, method, headers, body });
 
+    if (method === 'GET' && urlStr.includes('/v1/cart') && config.cartGetDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, config.cartGetDelayMs));
+    }
+
+    if (config.offline) {
+      throw new Error('offline');
+    }
+
     if (urlStr.includes('/v1/tables')) return jsonRes(tables);
     if (urlStr.includes('/v1/zones')) return jsonRes(zones);
     if (urlStr.includes('/v1/tenant/settings')) {
@@ -155,9 +174,13 @@ function createMockServer(options: MockServerOptions = {}) {
     }
 
     if (urlStr.includes('/v1/sessions/staff-open') && method === 'POST') {
+      const sessionId =
+        options.staffOpenSessionByTable?.[body?.tableId] ||
+        options.staffOpenSessionId ||
+        'sess-staff-1';
       return jsonRes({
         session: {
-          sessionId: options.staffOpenSessionId || 'sess-staff-1',
+          sessionId,
           tableId: body?.tableId,
           status: 'active',
         },
@@ -173,7 +196,10 @@ function createMockServer(options: MockServerOptions = {}) {
       const list = (cartsBySession[sid] = cartsBySession[sid] || []);
       const normalizedNote = (body?.notes || '').trim();
       const existing = list.find(
-        (i) => i.productId === body?.productId && (i.notes || '').trim() === normalizedNote
+        (i) =>
+          i.productId === body?.productId &&
+          (i.notes || '').trim() === normalizedNote &&
+          (!i.modifiers || i.modifiers.length === 0)
       );
       if (existing) {
         existing.quantity += Number(body?.quantity || 0);
@@ -193,7 +219,7 @@ function createMockServer(options: MockServerOptions = {}) {
     }
 
     if (urlStr.includes('/v1/cart/items/') && method === 'PATCH') {
-      if (options.failCartPatch) {
+      if (config.failCartPatch) {
         return jsonRes({ message: 'Error al actualizar carrito' }, 500);
       }
       const sid = getSessionFromUrlOrBody(urlStr, body);
@@ -208,7 +234,7 @@ function createMockServer(options: MockServerOptions = {}) {
     }
 
     if (urlStr.includes('/v1/cart/items/') && method === 'DELETE') {
-      if (options.failCartDelete) {
+      if (config.failCartDelete) {
         return jsonRes({ message: 'Error al eliminar del carrito' }, 500);
       }
       const sid = getSessionFromUrlOrBody(urlStr, body);
@@ -224,12 +250,13 @@ function createMockServer(options: MockServerOptions = {}) {
         return jsonRes({ message: 'Error temporal al confirmar comanda' }, 500);
       }
       const sid = getSessionFromUrlOrBody(urlStr, body);
+      confirmedCarts.push((cartsBySession[sid] || []).map((i) => ({ ...i })));
       cartsBySession[sid] = [];
       return jsonRes({ order: { id: 'ord-1', status: 'PLACED', tableId: body?.tableId } }, 201);
     }
 
     if (urlStr.includes('/v1/cart') && method === 'GET') {
-      if (options.failCartGet) {
+      if (config.failCartGet) {
         return jsonRes({ message: 'Error al leer carrito' }, 500);
       }
       const sid = getSessionFromUrlOrBody(urlStr, body);
@@ -239,7 +266,7 @@ function createMockServer(options: MockServerOptions = {}) {
     return jsonRes({});
   }) as any;
 
-  return { captured, cartsBySession };
+  return { captured, cartsBySession, confirmedCarts, config };
 }
 
 describe('U4: Pantallas de mesero y helper — reintentar sin duplicar ni pisar comensal', () => {
@@ -788,5 +815,222 @@ describe('U4: Pantallas de mesero y helper — reintentar sin duplicar ni pisar 
       productId: 'prod-1',
       quantity: 2,
     });
+  });
+
+  test('A: discard fails offline, waiter starts again -> 2 burgers, not 4', async () => {
+    const server = createMockServer({ confirmFailuresRemaining: 1 });
+    const order = [{ productId: 'prod-1', quantity: 2, productName: 'Hamburguesa Clásica', unitPrice: 25000 }];
+
+    await expect(syncAndConfirmWaiterOrder('sess-a', order, { tableId: 'tbl-1' })).rejects.toThrow();
+
+    server.config.offline = true;
+    await discardPendingWaiterCart('sess-a');
+    server.config.offline = false;
+
+    await syncAndConfirmWaiterOrder('sess-a', order, { tableId: 'tbl-1' });
+    expect(server.confirmedCarts[0].map((l) => l.quantity)).toEqual([2]);
+  });
+
+  test('A2 (helper): si limpieza fallo y sigue fallando DELETE/GET, siguiente envio lanza error y no hace POST duplicados', async () => {
+    const server = createMockServer({ confirmFailuresRemaining: 1 });
+    const order = [{ productId: 'prod-1', quantity: 2, productName: 'Hamburguesa Clásica', unitPrice: 25000 }];
+
+    await expect(syncAndConfirmWaiterOrder('sess-a2', order, { tableId: 'tbl-1' })).rejects.toThrow();
+
+    server.config.failCartDelete = true;
+    await discardPendingWaiterCart('sess-a2');
+
+    const postsBeforeRetry = server.captured.filter((r) => r.method === 'POST').length;
+
+    await expect(
+      syncAndConfirmWaiterOrder(
+        'sess-a2',
+        [
+          { productId: 'prod-1', quantity: 2, productName: 'Hamburguesa Clásica', unitPrice: 25000 },
+          { productId: 'prod-2', quantity: 1, productName: 'Limonada de Coco', unitPrice: 10000 },
+        ],
+        { tableId: 'tbl-1' }
+      )
+    ).rejects.toThrow();
+
+    const postsAfterFailedRetry = server.captured.filter((r) => r.method === 'POST').length;
+    expect(postsAfterFailedRetry).toBe(postsBeforeRetry);
+
+    server.config.failCartDelete = false;
+    await syncAndConfirmWaiterOrder(
+      'sess-a2',
+      [
+        { productId: 'prod-1', quantity: 2, productName: 'Hamburguesa Clásica', unitPrice: 25000 },
+        { productId: 'prod-2', quantity: 1, productName: 'Limonada de Coco', unitPrice: 10000 },
+      ],
+      { tableId: 'tbl-1' }
+    );
+
+    expect(server.confirmedCarts[0].map((l) => ({ id: l.productId, qty: l.quantity }))).toEqual([
+      { id: 'prod-1', qty: 2 },
+      { id: 'prod-2', qty: 1 },
+    ]);
+  });
+
+  test('B: own line already gone, diner line with extras must stay', async () => {
+    const server = createMockServer({ confirmFailuresRemaining: 1 });
+    const order = [{ productId: 'prod-1', quantity: 2, productName: 'Hamburguesa Clásica', unitPrice: 25000 }];
+
+    await expect(syncAndConfirmWaiterOrder('sess-b', order, { tableId: 'tbl-1' })).rejects.toThrow();
+
+    server.cartsBySession['sess-b'] = [
+      {
+        cartItemId: 'diner',
+        productId: 'prod-1',
+        productName: 'Hamburguesa Clásica',
+        unitPrice: 25000,
+        quantity: 1,
+        modifiers: [{ optionId: 'cheese' }],
+      },
+    ];
+
+    await discardPendingWaiterCart('sess-b');
+    expect(server.cartsBySession['sess-b'].map((l) => l.cartItemId)).toEqual(['diner']);
+  });
+
+  test('C: new order for the same table while the discard is still running -> 3 burgers', async () => {
+    const server = createMockServer({ confirmFailuresRemaining: 1 });
+    const order = [{ productId: 'prod-1', quantity: 2, productName: 'Hamburguesa Clásica', unitPrice: 25000 }];
+
+    await expect(syncAndConfirmWaiterOrder('sess-c', order, { tableId: 'tbl-1' })).rejects.toThrow();
+
+    server.config.cartGetDelayMs = 100;
+    const discard = discardPendingWaiterCart('sess-c');
+    await new Promise((r) => setTimeout(r, 10));
+
+    await syncAndConfirmWaiterOrder(
+      'sess-c',
+      [{ productId: 'prod-1', quantity: 3, productName: 'Hamburguesa Clásica', unitPrice: 25000 }],
+      { tableId: 'tbl-1' }
+    );
+    await discard;
+
+    expect(server.confirmedCarts[0].map((l) => l.quantity)).toEqual([3]);
+  });
+
+  test('C2 (helper): envio en la misma sesion espera a que termine discardPendingWaiterCart antes de hacer POST', async () => {
+    const server = createMockServer({ confirmFailuresRemaining: 1 });
+    const order = [{ productId: 'prod-1', quantity: 2, productName: 'Hamburguesa Clásica', unitPrice: 25000 }];
+
+    await expect(syncAndConfirmWaiterOrder('sess-c2', order, { tableId: 'tbl-1' })).rejects.toThrow();
+
+    server.config.cartGetDelayMs = 100;
+    const discard = discardPendingWaiterCart('sess-c2');
+    await new Promise((r) => setTimeout(r, 10));
+
+    await syncAndConfirmWaiterOrder(
+      'sess-c2',
+      [{ productId: 'prod-1', quantity: 3, productName: 'Hamburguesa Clásica', unitPrice: 25000 }],
+      { tableId: 'tbl-1' }
+    );
+    await discard;
+
+    const deleteIdx = server.captured.findIndex(
+      (r) => r.url.includes('/v1/cart/items/') && r.method === 'DELETE'
+    );
+    const postIdxs = server.captured
+      .map((r, idx) => (r.url.includes('/v1/cart/items') && r.method === 'POST' ? idx : -1))
+      .filter((idx) => idx >= 0);
+
+    expect(deleteIdx).toBeGreaterThan(-1);
+    expect(postIdxs).toHaveLength(2);
+    expect(deleteIdx).toBeLessThan(postIdxs[1]);
+    expect(server.confirmedCarts[0].map((l) => l.quantity)).toEqual([3]);
+  });
+
+  test('D (meseros/page.tsx): cambiar de mesa conserva productos y notas antes y despues de un fallo al confirmar', async () => {
+    const server = createMockServer({
+      staffOpenSessionByTable: {
+        'tbl-1': 'sess-d-tbl1',
+        'tbl-2': 'sess-d-tbl2',
+      },
+      confirmFailuresRemaining: 1,
+    });
+
+    render(<WaiterTerminalPage />);
+
+    // 1. Elegir Mesa 1 y agregar producto con nota
+    await waitFor(() => expect(screen.getByTestId('table-card-tbl-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('table-card-tbl-1'));
+
+    await waitFor(() => expect(screen.getByTestId('step-2-menu')).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId('item-note-input-prod-1'), {
+      target: { value: 'sin cebolla' },
+    });
+    fireEvent.click(screen.getByTestId('btn-add-product-prod-1'));
+
+    // 2. Pulsar "Cambiar Mesa" y elegir Mesa 2 -> conserva producto y nota
+    fireEvent.click(screen.getByRole('button', { name: /Cambiar Mesa/i }));
+    await waitFor(() => expect(screen.getByTestId('step-1-tables')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('table-card-tbl-2'));
+    await waitFor(() => expect(screen.getByTestId('step-2-menu')).toBeInTheDocument());
+    expect(screen.getByText(/Mesa 2/i)).toBeInTheDocument();
+
+    const reviewBtnAfterFirstSwitch = screen.getByText(/Revisar Pedido/i);
+    expect(reviewBtnAfterFirstSwitch).toBeEnabled();
+    expect(reviewBtnAfterFirstSwitch).toHaveTextContent('1 ítems');
+
+    fireEvent.click(reviewBtnAfterFirstSwitch);
+    await waitFor(() => expect(screen.getByTestId('step-3-review')).toBeInTheDocument());
+    expect(screen.getByText('Hamburguesa Clásica')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Nota de preparación/i)).toHaveValue('sin cebolla');
+
+    fireEvent.change(screen.getByTestId('general-notes-textarea'), {
+      target: { value: 'sin cubiertos' },
+    });
+
+    // 3. Intentar enviar en Mesa 2 y fallar confirmacion
+    fireEvent.click(screen.getByTestId('btn-send-to-kitchen'));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Error temporal al confirmar comanda/i);
+    });
+
+    // 4. Volver al paso 2 y pulsar "Cambiar Mesa" tras fallo, luego elegir Mesa 1
+    fireEvent.click(screen.getByRole('button', { name: /Agregar más productos/i }));
+    await waitFor(() => expect(screen.getByTestId('step-2-menu')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Cambiar Mesa/i }));
+
+    await waitFor(() => expect(screen.getByTestId('step-1-tables')).toBeInTheDocument());
+
+    await waitFor(() => {
+      expect(server.cartsBySession['sess-d-tbl2']).toHaveLength(0);
+    });
+
+    fireEvent.click(screen.getByTestId('table-card-tbl-1'));
+    await waitFor(() => expect(screen.getByTestId('step-2-menu')).toBeInTheDocument());
+    expect(screen.getByText(/Mesa 1/i)).toBeInTheDocument();
+
+    const reviewBtnAfterFailureSwitch = screen.getByText(/Revisar Pedido/i);
+    expect(reviewBtnAfterFailureSwitch).toBeEnabled();
+    expect(reviewBtnAfterFailureSwitch).toHaveTextContent('1 ítems');
+
+    fireEvent.click(reviewBtnAfterFailureSwitch);
+    await waitFor(() => expect(screen.getByTestId('step-3-review')).toBeInTheDocument());
+    expect(screen.getByText('Hamburguesa Clásica')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Nota de preparación/i)).toHaveValue('sin cebolla');
+    expect(screen.getByTestId('general-notes-textarea')).toHaveValue('sin cubiertos');
+
+    // 5. Enviar finalmente en Mesa 1 y confirmar en sess-d-tbl1
+    fireEvent.click(screen.getByTestId('btn-send-to-kitchen'));
+    await waitFor(() => {
+      expect(screen.getByTestId('order-success-feedback')).toHaveTextContent(/Mesa 1/i);
+    });
+
+    const confirmTbl1 = server.captured.find(
+      (r) => r.url.includes('/v1/cart/confirm') && r.body?.sessionId === 'sess-d-tbl1'
+    );
+    expect(confirmTbl1).toBeDefined();
+    expect(confirmTbl1?.body).toMatchObject({
+      sessionId: 'sess-d-tbl1',
+      tableId: 'tbl-1',
+      notes: 'sin cubiertos',
+    });
+    expect(server.cartsBySession['sess-d-tbl2']).toHaveLength(0);
   });
 });

@@ -59,6 +59,8 @@ interface SentLineState {
 }
 
 const pendingSentCartBySession = new Map<string, Map<string, SentLineState>>();
+const failedDiscardBySession = new Set<string>();
+const inFlightDiscardBySession = new Map<string, Promise<void>>();
 
 export function normalizeWaiterNote(notes?: string | null): string {
   return typeof notes === 'string' ? notes.trim() : '';
@@ -71,14 +73,19 @@ export function makeLineKey(productId: string, notes?: string | null): string {
 export function resetWaiterCartSyncState(sessionId?: string): void {
   if (sessionId) {
     pendingSentCartBySession.delete(sessionId);
+    failedDiscardBySession.delete(sessionId);
+    inFlightDiscardBySession.delete(sessionId);
     return;
   }
   pendingSentCartBySession.clear();
+  failedDiscardBySession.clear();
+  inFlightDiscardBySession.clear();
 }
 
 export function forgetWaiterCartSession(sessionId: string): void {
   if (!sessionId) return;
   pendingSentCartBySession.delete(sessionId);
+  failedDiscardBySession.delete(sessionId);
 }
 
 function getOrCreateSessionSentMap(sessionId: string): Map<string, SentLineState> {
@@ -90,22 +97,25 @@ function getOrCreateSessionSentMap(sessionId: string): Map<string, SentLineState
   return sessionMap;
 }
 
+function hasNoModifiers(line: any): boolean {
+  if (!line || line.modifiers === undefined || line.modifiers === null) {
+    return true;
+  }
+  return Array.isArray(line.modifiers) && line.modifiers.length === 0;
+}
+
 function findMatchingServerCartItem(
   serverItems: any[],
   productId: string,
   normalizedNotes: string
 ): any | undefined {
-  const candidates = serverItems.filter(
+  return serverItems.find(
     (line) =>
       line &&
       line.productId === productId &&
-      normalizeWaiterNote(line.notes) === normalizedNotes
+      normalizeWaiterNote(line.notes) === normalizedNotes &&
+      hasNoModifiers(line)
   );
-  if (candidates.length === 0) return undefined;
-  const plainLine = candidates.find(
-    (line) => !Array.isArray(line.modifiers) || line.modifiers.length === 0
-  );
-  return plainLine ?? candidates[0];
 }
 
 export async function fetchTables(): Promise<TableDTO[]> {
@@ -404,6 +414,14 @@ export async function syncWaiterCartItems(
     throw new Error('sessionId requerido para sincronizar carrito');
   }
 
+  while (inFlightDiscardBySession.has(sessionId)) {
+    await inFlightDiscardBySession.get(sessionId);
+  }
+
+  if (failedDiscardBySession.has(sessionId)) {
+    await runDiscardPendingWaiterCart(sessionId, true);
+  }
+
   const sentMap = getOrCreateSessionSentMap(sessionId);
   const desiredMap = new Map<string, WaiterCartItemInput & { notes: string }>();
 
@@ -493,19 +511,18 @@ export async function syncAndConfirmWaiterOrder(
   return confirmWaiterOrder(sessionId, confirmData);
 }
 
-/**
- * Retira del carrito del servidor únicamente las unidades enviadas por el mesero
- * al abandonar la comanda tras un fallo. Nunca lanza ni bloquea la interfaz.
- */
-export async function discardPendingWaiterCart(
-  sessionId: string | null | undefined
+async function runDiscardPendingWaiterCart(
+  sessionId: string,
+  throwOnError: boolean
 ): Promise<void> {
-  if (!sessionId) return;
   const sentMap = pendingSentCartBySession.get(sessionId);
   if (!sentMap || sentMap.size === 0) {
     pendingSentCartBySession.delete(sessionId);
+    failedDiscardBySession.delete(sessionId);
     return;
   }
+
+  let firstError: unknown = null;
 
   try {
     const serverCart = await fetchWaiterCart(sessionId);
@@ -518,22 +535,71 @@ export async function discardPendingWaiterCart(
         sentMap.delete(key);
         continue;
       }
-      await subtractFromServerCartLine(
-        sessionId,
-        serverItems,
-        sentMap,
-        key,
-        sentEntry,
-        0
-      );
+      try {
+        await subtractFromServerCartLine(
+          sessionId,
+          serverItems,
+          sentMap,
+          key,
+          sentEntry,
+          0
+        );
+      } catch (err) {
+        if (!firstError) {
+          firstError = err;
+        }
+      }
     }
   } catch (err) {
-    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-      console.warn('No se pudo limpiar el carrito pendiente del mesero:', err);
-    }
-  } finally {
-    pendingSentCartBySession.delete(sessionId);
+    firstError = err;
   }
+
+  if (sentMap.size === 0) {
+    pendingSentCartBySession.delete(sessionId);
+    failedDiscardBySession.delete(sessionId);
+  } else {
+    failedDiscardBySession.add(sessionId);
+  }
+
+  if (firstError) {
+    if (throwOnError) {
+      throw firstError;
+    }
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn('No se pudo limpiar el carrito pendiente del mesero:', firstError);
+    }
+  }
+}
+
+/**
+ * Retira del carrito del servidor únicamente las unidades enviadas por el mesero
+ * al abandonar la comanda tras un fallo. Nunca lanza ni bloquea la interfaz;
+ * si falla, conserva los ítems pendientes para reconciliarlos antes del próximo envío.
+ */
+export async function discardPendingWaiterCart(
+  sessionId: string | null | undefined
+): Promise<void> {
+  if (!sessionId) return;
+
+  const existing = inFlightDiscardBySession.get(sessionId);
+  if (existing) {
+    await existing;
+  }
+
+  const sentMap = pendingSentCartBySession.get(sessionId);
+  if (!sentMap || sentMap.size === 0) {
+    pendingSentCartBySession.delete(sessionId);
+    failedDiscardBySession.delete(sessionId);
+    return;
+  }
+
+  const discardPromise = runDiscardPendingWaiterCart(sessionId, false).finally(() => {
+    if (inFlightDiscardBySession.get(sessionId) === discardPromise) {
+      inFlightDiscardBySession.delete(sessionId);
+    }
+  });
+  inFlightDiscardBySession.set(sessionId, discardPromise);
+  await discardPromise;
 }
 
 export async function fetchTenantSettings(): Promise<TenantSettingsDTO> {

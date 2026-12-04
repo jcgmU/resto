@@ -193,10 +193,6 @@ export default function WaiterTerminalPage() {
     if (activeSessionId) {
       void discardPendingWaiterCart(activeSessionId);
     }
-    if (selectedTable && selectedTable.tableId !== table.tableId) {
-      setCart([]);
-      setGeneralNotes('');
-    }
 
     setError(null);
     setSelectedTable(table);
@@ -342,15 +338,13 @@ export default function WaiterTerminalPage() {
   };
 
   // Abandonar comanda tras fallo o volver a Paso 1 limpiando ítems pendientes del mesero sin bloquear
+  // y conservando siempre productos y notas de la comanda en pantalla.
   const handleAbandonToStep1 = async () => {
     const sessionToDiscard = activeSessionId;
     setError(null);
     setCurrentStep(1);
     if (sessionToDiscard) {
-      setSelectedTable(null);
       setActiveSessionId(null);
-      setCart([]);
-      setGeneralNotes('');
       await discardPendingWaiterCart(sessionToDiscard);
     }
   };
