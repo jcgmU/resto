@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { PwaApiClient, MenuResult, mapPwaErrorMessage } from '../../../../../lib/api';
 import { GuestSessionGuard } from '../../../../../components/GuestSessionGuard';
 import { ProductListCard } from '../../../../../components/ProductListCard';
@@ -34,6 +34,7 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
   const [cart, setCart] = useState<CartDTO | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
+  const isConfirmingRef = useRef(false);
   const [cartError, setCartError] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<any | null>(null);
   const [sessionOrders, setSessionOrders] = useState<OrderDTO[]>([]);
@@ -158,6 +159,9 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
     }
 
     const intervalId = setInterval(() => {
+      if (isConfirmingRef.current) {
+        return;
+      }
       refreshCart();
     }, 5000);
 
@@ -263,6 +267,7 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
       return;
     }
     try {
+      isConfirmingRef.current = true;
       setIsConfirming(true);
       setCartError(null);
       const order = await PwaApiClient.confirmOrder({ tableId: params.tableId, notes });
@@ -273,7 +278,13 @@ export default function ClientMenuPage({ params }: ClientMenuPageProps) {
       await refreshOrders();
     } catch (err: any) {
       handleCartMutationError(err, 'Error al confirmar pedido');
+      try {
+        await refreshCart();
+      } catch {
+        // Protegido para no borrar ni tapar el error de confirmación
+      }
     } finally {
+      isConfirmingRef.current = false;
       setIsConfirming(false);
     }
   };
