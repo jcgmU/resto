@@ -250,4 +250,40 @@ describe('U6 — Real Refresh Session Rotation & SHA-256 Hashing (PostgreSQL)', 
     expect(disabledUserRes.body.error.code).toBe('INVALID_CREDENTIALS');
     expect(disabledUserRes.body.error.message).toBe('Sesión inválida o usuario inactivo');
   });
+
+  it('i) O6: after updating a user role in DB, refresh returns an access token with the new role', async () => {
+    const email = `u6-role-${runSuffix}@resto.test`;
+    const slug = `u6-role-${runSuffix}`;
+
+    const regRes = await internalPost('/auth/register')
+      .send({
+        restaurantName: 'Resto U6 Role Change',
+        slug,
+        adminEmail: email,
+        adminPassword: 'Password123!',
+        adminDisplayName: 'Admin Role U6',
+      });
+    expect(regRes.status).toBe(201);
+    const tenantId: string = regRes.body.tenant.id;
+    const userId: string = regRes.body.user.id;
+    createdTenantIds.push(tenantId);
+
+    const initialDecoded = jwt.verify(regRes.body.tokens.accessToken, jwtSecret) as any;
+    expect(initialDecoded.role).toBe('ADMIN');
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: { role: 'MANAGER' },
+    });
+
+    const refreshRes = await internalPost('/auth/refresh')
+      .send({ refreshToken: regRes.body.tokens.refreshToken });
+    expect(refreshRes.status).toBe(200);
+    expect(refreshRes.body.accessToken).toBeDefined();
+
+    const refreshedDecoded = jwt.verify(refreshRes.body.accessToken, jwtSecret) as any;
+    expect(refreshedDecoded.sub).toBe(userId);
+    expect(refreshedDecoded.tenantId).toBe(tenantId);
+    expect(refreshedDecoded.role).toBe('MANAGER');
+  });
 });

@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { FeatureGuard } from '@packages/ui-components';
 import {
   StatusChip,
@@ -17,7 +17,7 @@ import {
 } from '@packages/shared-types';
 import { KdsBoard, ServiceCallPanel, KdsLiveAnnouncer } from '../../../components/kds';
 import * as realtime from '../../../lib/realtime';
-import { ApiClient, getValidAccessToken } from '../../../lib/api';
+import { ApiClient } from '../../../lib/api';
 import { fetchTables } from '../../../lib/api/tables';
 import {
   fetchOrders,
@@ -30,12 +30,19 @@ import {
 
 type ConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
 
+const getCallKey = (call: ServiceCallDTO): string => call.callId || (call as any).id;
+
 export default function KdsPage({ title: customTitle }: { title?: string } = {}) {
   const [orders, setOrders] = useState<OrderDTO[]>([]);
   const [calls, setCalls] = useState<ServiceCallDTO[]>([]);
   const [tables, setTables] = useState<TableDTO[]>([]);
-  const tablesRef = React.useRef<TableDTO[]>(tables);
+  const tablesRef = useRef<TableDTO[]>(tables);
   tablesRef.current = tables;
+  const loadSeqRef = useRef<number>(0);
+  const isOrdersLoadingRef = useRef<boolean>(false);
+  const isCallsLoadingRef = useRef<boolean>(false);
+  const pendingOrderUpdatersRef = useRef<Array<(prev: OrderDTO[]) => OrderDTO[]>>([]);
+  const pendingCallUpdatersRef = useRef<Array<(prev: ServiceCallDTO[]) => ServiceCallDTO[]>>([]);
   const [tenantSla, setTenantSla] = useState<number>(18);
   const [announcement, setAnnouncement] = useState<string>('');
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
@@ -70,8 +77,27 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
     }
   }, [customTitle]);
 
+  const applyOrdersUpdate = useCallback((updater: (prev: OrderDTO[]) => OrderDTO[]) => {
+    if (isOrdersLoadingRef.current) {
+      pendingOrderUpdatersRef.current.push(updater);
+    }
+    setOrders(updater);
+  }, []);
+
+  const applyCallsUpdate = useCallback((updater: (prev: ServiceCallDTO[]) => ServiceCallDTO[]) => {
+    if (isCallsLoadingRef.current) {
+      pendingCallUpdatersRef.current.push(updater);
+    }
+    setCalls(updater);
+  }, []);
+
   // Carga / sincronización de snapshot de cocina
   const fetchData = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    isOrdersLoadingRef.current = true;
+    isCallsLoadingRef.current = true;
+    pendingOrderUpdatersRef.current = [];
+    pendingCallUpdatersRef.current = [];
     setIsLoading(true);
     try {
       const [ordersRes, callsRes, tablesRes, settingsRes] = await Promise.allSettled([
@@ -81,11 +107,25 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
         ApiClient.request('/v1/tenant/settings'),
       ]);
 
+      // Ignorar respuestas de cargas antiguas si ya inició una más reciente
+      if (seq !== loadSeqRef.current) {
+        return;
+      }
+
+      isOrdersLoadingRef.current = false;
+      const queuedOrderUpdaters = pendingOrderUpdatersRef.current;
+      pendingOrderUpdatersRef.current = [];
+
+      isCallsLoadingRef.current = false;
+      const queuedCallUpdaters = pendingCallUpdatersRef.current;
+      pendingCallUpdatersRef.current = [];
+
       // 1. Pedidos (ordering)
       if (ordersRes.status === 'fulfilled') {
         const data = ordersRes.value;
         if (Array.isArray(data)) {
-          setOrders(data);
+          const reconciledOrders = queuedOrderUpdaters.reduce((acc, fn) => fn(acc), data);
+          setOrders(reconciledOrders);
           setOrdersError(null);
           const now = new Date();
           const pad = (n: number) => n.toString().padStart(2, '0');
@@ -100,7 +140,8 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
       if (callsRes.status === 'fulfilled') {
         const data = callsRes.value;
         if (Array.isArray(data)) {
-          setCalls(data);
+          const reconciledCalls = queuedCallUpdaters.reduce((acc, fn) => fn(acc), data);
+          setCalls(reconciledCalls);
           setCallsError(null);
         }
       } else {
@@ -124,9 +165,14 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
         }
       }
     } catch (err: any) {
+      if (seq !== loadSeqRef.current) return;
       setOrdersError(err?.message || 'Error al conectar con el servicio de cocina');
     } finally {
-      setIsLoading(false);
+      if (seq === loadSeqRef.current) {
+        isOrdersLoadingRef.current = false;
+        isCallsLoadingRef.current = false;
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -147,39 +193,18 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
       return;
     }
 
-    // Refrescar token llamando a getValidAccessToken() de ../../lib/api al conectar
-    getValidAccessToken()
-      .then((fresh) => {
-        if (fresh && (socket as any)?.auth) {
-          (socket as any).auth.token = fresh;
-        }
-      })
-      .catch(() => {});
-
     const socket = realtime.connectOrdersSocket(token);
 
     socket.on('connect', async () => {
       if (!isMounted) return;
       setConnectionStatus('connected');
-      // En reconexión: refrescar token y volver a solicitar snapshot completo (fetchData)
-      try {
-        const freshToken = await getValidAccessToken();
-        if (freshToken && (socket as any)?.auth) {
-          (socket as any).auth.token = freshToken;
-        }
-      } catch {}
+      // En reconexión: volver a solicitar snapshot completo (fetchData)
       await fetchData();
     });
 
-    socket.on('connect_error', async () => {
+    socket.on('connect_error', () => {
       if (!isMounted) return;
       setConnectionStatus('reconnecting');
-      try {
-        const freshToken = await getValidAccessToken();
-        if (freshToken && (socket as any)?.auth) {
-          (socket as any).auth.token = freshToken;
-        }
-      } catch {}
     });
 
     socket.on('disconnect', () => {
@@ -189,7 +214,7 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
 
     socket.on('order:created', (data: { order: OrderDTO }) => {
       if (!isMounted) return;
-      setOrders((prev) => {
+      applyOrdersUpdate((prev) => {
         if (prev.some((o) => o.id === data.order.id)) return prev;
         return [...prev, data.order];
       });
@@ -198,7 +223,7 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
 
     socket.on('order:status-changed', (data: { order: OrderDTO; status: OrderStatus }) => {
       if (!isMounted) return;
-      setOrders((prev) =>
+      applyOrdersUpdate((prev) =>
         prev.map((o) => {
           if (o.id !== data.order.id) return o;
           const nextStatus = data.order.status || data.status || o.status;
@@ -221,20 +246,30 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
 
     socket.on('service-call:created', (data: { call: ServiceCallDTO }) => {
       if (!isMounted) return;
-      setCalls((prev) => [...prev, data.call]);
+      applyCallsUpdate((prev) => {
+        const incomingKey = getCallKey(data.call);
+        const existingIndex = prev.findIndex((c) => getCallKey(c) === incomingKey);
+        if (existingIndex !== -1) {
+          const next = [...prev];
+          next[existingIndex] = { ...prev[existingIndex], ...data.call };
+          return next;
+        }
+        return [...prev, data.call];
+      });
       setAnnouncement(`Llamado de servicio en la mesa ${getTableDisplayName(data.call.tableId, tablesRef.current)}`);
     });
 
     socket.on('service-call:resolved', (data: { call: ServiceCallDTO }) => {
       if (!isMounted) return;
-      setCalls((prev) => prev.filter((c) => c.callId !== data.call.callId));
+      const resolvedKey = getCallKey(data.call);
+      applyCallsUpdate((prev) => prev.filter((c) => getCallKey(c) !== resolvedKey));
     });
 
     return () => {
       isMounted = false;
       socket.disconnect();
     };
-  }, [fetchData]);
+  }, [fetchData, applyOrdersUpdate, applyCallsUpdate]);
 
   const handleAdvanceStatus = async (orderId: string, nextStatus: OrderStatus) => {
     const currentOrder = orders.find((o) => o.id === orderId);
@@ -242,7 +277,7 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
     const previousStatus = currentOrder.status;
 
     // Actualización optimista del estado local
-    setOrders((prev) =>
+    applyOrdersUpdate((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o))
     );
     setUpdatingOrderId(orderId);
@@ -250,11 +285,11 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
     try {
       const updated = await updateOrderStatus(orderId, nextStatus, monitorKind || undefined);
       if (updated && updated.id) {
-        setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
+        applyOrdersUpdate((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
       }
     } catch (err: any) {
       // Reversa optimista en caso de fallo del backend
-      setOrders((prev) =>
+      applyOrdersUpdate((prev) =>
         prev.map((o) => (o.id === orderId ? { ...o, status: previousStatus } : o))
       );
       setToastMessage(err?.message || 'Error al actualizar el estado del pedido');
@@ -269,18 +304,18 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
     const previousDelay = currentOrder.delayMinutes;
 
     // Actualización optimista del delay
-    setOrders((prev) =>
+    applyOrdersUpdate((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, delayMinutes } : o))
     );
 
     try {
       const updated = await updateOrderDelay(orderId, delayMinutes);
       if (updated && updated.id) {
-        setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
+        applyOrdersUpdate((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
       }
     } catch (err: any) {
       // Reversa optimista
-      setOrders((prev) =>
+      applyOrdersUpdate((prev) =>
         prev.map((o) => (o.id === orderId ? { ...o, delayMinutes: previousDelay } : o))
       );
       setToastMessage(err?.message || 'Error al asignar la demora del pedido');
@@ -292,18 +327,18 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
   };
 
   const handleResolveCall = async (callId: string) => {
-    const currentCall = calls.find((c) => c.callId === callId);
+    const currentCall = calls.find((c) => getCallKey(c) === callId);
     if (!currentCall) return;
 
     // Actualización optimista retirando la llamada
-    setCalls((prev) => prev.filter((c) => c.callId !== callId));
+    applyCallsUpdate((prev) => prev.filter((c) => getCallKey(c) !== callId));
 
     try {
       await resolveServiceCall(callId);
     } catch (err: any) {
       // Reversa optimista restaurando la llamada
-      setCalls((prev) => {
-        if (prev.some((c) => c.callId === callId)) return prev;
+      applyCallsUpdate((prev) => {
+        if (prev.some((c) => getCallKey(c) === callId)) return prev;
         return [...prev, currentCall];
       });
       setToastMessage(err?.message || 'Error al resolver la llamada de servicio');

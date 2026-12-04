@@ -418,10 +418,27 @@ export class ConfirmCheckout implements ConfirmCheckoutUseCase {
       const sessionCalls = pendingCalls.filter((c) => c.sessionId === sessionId);
       const resolveNow = new Date();
       for (const call of sessionCalls) {
-        await this.serviceCallRepo.resolve(tenantId, call.callId, resolveNow);
+        try {
+          const resolved = await this.serviceCallRepo.resolve(tenantId, call.callId, resolveNow);
+          if (this.eventPublisher) {
+            await this.eventPublisher.publishServiceCallEvent(tenantId, {
+              type: 'service-call.resolved',
+              call: resolved,
+              occurredAt: new Date().toISOString(),
+            });
+          }
+        } catch (callErr) {
+          console.warn(
+            `[ConfirmCheckout] Failed to resolve/publish service call ${call.callId} for session ${sessionId}:`,
+            callErr
+          );
+        }
       }
-    } catch {
-      // Ignorar fallo secundario de limpieza de service calls
+    } catch (err) {
+      console.warn(
+        `[ConfirmCheckout] Failed to list pending service calls for session ${sessionId}:`,
+        err
+      );
     }
 
     // 6. Publicar evento session.checkout-completed con outbox duradero y deduplicación determinista

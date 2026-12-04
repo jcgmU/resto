@@ -41,11 +41,15 @@ function isJwtExpired(token: string): boolean {
   }
 }
 
+type RefreshResult =
+  | { ok: true; accessToken: string; refreshToken?: string }
+  | { ok: false; kind: 'session_expired' | 'network_error'; error?: any };
+
 export class ApiClient {
   private static _token: string | null = getStoredToken();
   private static _refreshToken: string | null = getStoredRefreshToken();
   private static _authGeneration = 0;
-  private static _refreshPromise: Promise<{ accessToken: string; refreshToken?: string } | null> | null = null;
+  private static _refreshPromise: Promise<RefreshResult> | null = null;
   private static _refreshGeneration: number | null = null;
 
   private static _bumpGeneration(): void {
@@ -114,12 +118,21 @@ export class ApiClient {
     return sessionExpiredError;
   }
 
+  private static _createNetworkError(err?: any): any {
+    const networkError: any = new Error(err?.message || 'Error de red');
+    networkError.code = 'NETWORK_ERROR';
+    return networkError;
+  }
+
   private static async _performRefresh(
     baseUrl: string,
     refreshGen: number,
     refreshTokenToUse: string
-  ): Promise<{ accessToken: string; refreshToken?: string } | null> {
+  ): Promise<RefreshResult> {
     let refreshedTokens: { accessToken: string; refreshToken?: string } | null = null;
+    let failureKind: 'session_expired' | 'network_error' = 'network_error';
+    let failureError: any = null;
+
     try {
       const refreshRes = await fetch(`${baseUrl}/v1/auth/refresh`, {
         method: 'POST',
@@ -132,10 +145,24 @@ export class ApiClient {
         const refreshToken = data?.refreshToken ?? data?.tokens?.refreshToken;
         if (accessToken) {
           refreshedTokens = { accessToken, refreshToken };
+        } else {
+          failureError = this._createNetworkError(new Error('Respuesta de refresh inválida'));
         }
+      } else if (
+        refreshRes.status === 400 ||
+        refreshRes.status === 401 ||
+        refreshRes.status === 403
+      ) {
+        failureKind = 'session_expired';
+      } else {
+        failureError = this._createNetworkError(
+          new Error(`Error temporal al renovar sesión (HTTP ${refreshRes.status})`)
+        );
       }
-    } catch {
+    } catch (err: any) {
       // Error de red en refresh
+      failureKind = 'network_error';
+      failureError = this._createNetworkError(err);
     } finally {
       if (this._refreshGeneration === refreshGen) {
         this._refreshPromise = null;
@@ -146,23 +173,35 @@ export class ApiClient {
     // Si la generación cambió mientras el refresh estaba en vuelo (logout o nuevo login),
     // ignoramos el resultado para no pisar ni limpiar la nueva sesión.
     if (this._authGeneration !== refreshGen) {
-      return null;
+      return { ok: false, kind: 'session_expired' };
     }
 
     if (refreshedTokens?.accessToken) {
       this._applyRefreshedTokens(refreshedTokens.accessToken, refreshedTokens.refreshToken);
-      return refreshedTokens;
+      return {
+        ok: true,
+        accessToken: refreshedTokens.accessToken,
+        refreshToken: refreshedTokens.refreshToken,
+      };
     }
 
-    this.clearAuth();
-    if (typeof window !== 'undefined' && window.location) {
-      try {
-        window.location.href = '/login';
-      } catch {
-        // fallback en entornos donde location.href es de sólo lectura
+    if (failureKind === 'session_expired') {
+      this.clearAuth();
+      if (typeof window !== 'undefined' && window.location) {
+        try {
+          window.location.href = '/login';
+        } catch {
+          // fallback en entornos donde location.href es de sólo lectura
+        }
       }
+      return { ok: false, kind: 'session_expired' };
     }
-    return null;
+
+    return {
+      ok: false,
+      kind: 'network_error',
+      error: failureError ?? this._createNetworkError(),
+    };
   }
 
   static async getValidAccessToken(forceRefresh = false): Promise<string | null> {
@@ -173,7 +212,7 @@ export class ApiClient {
       if (this._authGeneration !== currentGen) {
         return null;
       }
-      return refreshed?.accessToken ?? null;
+      return refreshed.ok ? refreshed.accessToken : null;
     }
 
     if (!forceRefresh && this.token && !isJwtExpired(this.token)) {
@@ -193,7 +232,7 @@ export class ApiClient {
     if (this._authGeneration !== currentGen) {
       return null;
     }
-    return refreshed?.accessToken ?? null;
+    return refreshed.ok ? refreshed.accessToken : null;
   }
 
   static async request(url: string, options: any = {}): Promise<any> {
@@ -240,13 +279,16 @@ export class ApiClient {
             );
           }
 
-          const refreshedTokens = await ApiClient._refreshPromise;
+          const refreshedResult = await ApiClient._refreshPromise;
 
-          if (
-            ApiClient._authGeneration === requestGeneration &&
-            refreshedTokens?.accessToken
-          ) {
-            return ApiClient.request(url, { ...options, _retried: true });
+          if (ApiClient._authGeneration === requestGeneration) {
+            if (refreshedResult.ok && refreshedResult.accessToken) {
+              return ApiClient.request(url, { ...options, _retried: true });
+            }
+
+            if (!refreshedResult.ok && refreshedResult.kind === 'network_error') {
+              throw refreshedResult.error ?? ApiClient._createNetworkError();
+            }
           }
 
           throw ApiClient._createSessionExpiredError();
@@ -293,10 +335,8 @@ export class ApiClient {
 
       return { status: res.status, data };
     } catch (err: any) {
-      if (err.status) throw err;
-      const networkError: any = new Error(err?.message || 'Error de red');
-      networkError.code = 'NETWORK_ERROR';
-      throw networkError;
+      if (err.status || err.code === 'NETWORK_ERROR') throw err;
+      throw ApiClient._createNetworkError(err);
     }
   }
 

@@ -39,7 +39,7 @@ describe('R09 KDS: Resiliencia de WebSocket y Reconexión', () => {
     }
   });
 
-  test('La reconexión del socket dispara refetch de snapshot completo y refresca token con getValidAccessToken()', async () => {
+  test('La reconexión del socket dispara refetch de snapshot completo sin mutar socket.auth.token desde KdsPage', async () => {
     ApiClient.token = 'resto_jwt_valido';
     const socketListeners: Record<string, Function> = {};
     const mockSocket = {
@@ -50,7 +50,6 @@ describe('R09 KDS: Resiliencia de WebSocket y Reconexión', () => {
       auth: { token: 'resto_jwt_valido' },
     };
     const socketSpy = jest.spyOn(realtimeModule, 'connectOrdersSocket').mockReturnValue(mockSocket as any);
-    const tokenSpy = jest.spyOn(ApiClient, 'getValidAccessToken').mockResolvedValue('fresh_token_123');
     const requestSpy = jest.spyOn(ApiClient, 'request').mockResolvedValue({ data: [] });
 
     try {
@@ -65,29 +64,25 @@ describe('R09 KDS: Resiliencia de WebSocket y Reconexión', () => {
 
       // Reset count of requestSpy from mount
       requestSpy.mockClear();
-      tokenSpy.mockClear();
 
       // Simular reconexión del socket (disparo de evento connect)
       await act(async () => {
         await socketListeners['connect']();
       });
 
-      // Debe haber refrescado el token
-      expect(tokenSpy).toHaveBeenCalled();
-      // Debe haber actualizado el token en socket.auth
-      expect(mockSocket.auth.token).toBe('fresh_token_123');
+      // KdsPage no muta socket.auth.token (lo gestiona realtime.ts)
+      expect(mockSocket.auth.token).toBe('resto_jwt_valido');
       // Debe haber vuelto a solicitar snapshot completo (/v1/orders, /v1/service-calls, /v1/tables)
       expect(requestSpy).toHaveBeenCalledWith('/v1/orders');
       expect(requestSpy).toHaveBeenCalledWith('/v1/service-calls');
       expect(requestSpy).toHaveBeenCalledWith('/v1/tables');
     } finally {
       socketSpy.mockRestore();
-      tokenSpy.mockRestore();
       requestSpy.mockRestore();
     }
   });
 
-  test('El evento connect_error muestra "Desconectado - Reconectando..." en la UI y refresca token', async () => {
+  test('El evento connect_error muestra "Desconectado - Reconectando..." en la UI sin mutar socket.auth.token', async () => {
     ApiClient.token = 'resto_jwt_valido';
     const socketListeners: Record<string, Function> = {};
     const mockSocket = {
@@ -98,7 +93,6 @@ describe('R09 KDS: Resiliencia de WebSocket y Reconexión', () => {
       auth: { token: 'resto_jwt_valido' },
     };
     const socketSpy = jest.spyOn(realtimeModule, 'connectOrdersSocket').mockReturnValue(mockSocket as any);
-    const tokenSpy = jest.spyOn(ApiClient, 'getValidAccessToken').mockResolvedValue('refreshed_reconnect_token');
     const requestSpy = jest.spyOn(ApiClient, 'request').mockResolvedValue({ data: [] });
 
     try {
@@ -115,14 +109,12 @@ describe('R09 KDS: Resiliencia de WebSocket y Reconexión', () => {
         await socketListeners['connect_error']();
       });
 
-      // Debe refrescar token para el siguiente intento
-      expect(tokenSpy).toHaveBeenCalled();
-      expect(mockSocket.auth.token).toBe('refreshed_reconnect_token');
+      // KdsPage no muta socket.auth.token (lo gestiona realtime.ts)
+      expect(mockSocket.auth.token).toBe('resto_jwt_valido');
       // Debe mostrar el chip de estado con mensaje claro de reconexión
       expect(screen.getByText('Desconectado - Reconectando...')).toBeInTheDocument();
     } finally {
       socketSpy.mockRestore();
-      tokenSpy.mockRestore();
       requestSpy.mockRestore();
     }
   });
