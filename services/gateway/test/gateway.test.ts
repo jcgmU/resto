@@ -9,7 +9,7 @@ import { createApp } from '../src/app';
 import { config } from '../src/config';
 import { routeTable } from '../src/routes/routeTable';
 
-const TEST_SECRET = 'super-secret-jwt-key-oleada-0';
+const TEST_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-only-for-jest';
 process.env.JWT_SECRET = TEST_SECRET;
 process.env.INTERNAL_SHARED_SECRET = 'resto-internal-shared-secret-dev-2026';
 process.env.IDENTITY_SERVICE_URL = 'http://localhost:4001';

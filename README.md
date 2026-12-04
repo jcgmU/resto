@@ -61,11 +61,12 @@ pnpm demo
 Este comando automatiza todo el proceso:
 1. Comprueba que Docker Desktop y Docker Compose estén en ejecución.
 2. Detecta la dirección IP de tu red local (`LAN_IP`).
-3. Levanta los contenedores del backend en Docker (`services`) con CORS y URLs configurados para tu IP local.
-4. Espera a que el Gateway (`:4000`) esté disponible y compila los paquetes compartidos (`@packages/*`).
-5. Configura `.env.local` en ambos frontends con `NEXT_PUBLIC_GATEWAY_URL` y las *feature flags* activas.
-6. Ejecuta el seed idempotente (`node scripts/seed-demo.mjs`) con categorías, platos (precios COP enteros, descripción y tiempo de preparación), modificadores, 4 zonas (Terraza, Salón Principal, Barra, VIP), mesas con zona y capacidad, una reserva demo para hoy y el usuario administrador demo (`admin` / `admin`). Puede correrse varias veces sin duplicar datos.
-7. Inicia los servidores de desarrollo de `@apps/admin-dashboard` (`:3000`) y `@apps/client-pwa` (`:3001`).
+3. Asegura `JWT_SECRET` en el archivo `.env` de la raíz: si falta o está vacío, genera automáticamente un secreto aleatorio (sin sobrescribir uno ya existente).
+4. Levanta los contenedores del backend en Docker (`services`) con CORS y URLs configurados para tu IP local.
+5. Espera a que el Gateway (`:4000`) esté disponible y compila los paquetes compartidos (`@packages/*`).
+6. Configura `.env.local` en ambos frontends con `NEXT_PUBLIC_GATEWAY_URL` y las *feature flags* activas.
+7. Ejecuta el seed idempotente (`node scripts/seed-demo.mjs`) con categorías, platos (precios COP enteros, descripción y tiempo de preparación), modificadores, 4 zonas (Terraza, Salón Principal, Barra, VIP), mesas con zona y capacidad, una reserva demo para hoy y el usuario administrador demo (`admin` / `admin`). Puede correrse varias veces sin duplicar datos.
+8. Inicia los servidores de desarrollo de `@apps/admin-dashboard` (`:3000`) y `@apps/client-pwa` (`:3001`).
 
 Al finalizar el arranque verás un banner con las URLs de acceso:
 - **Panel Admin:** `http://localhost:3000` (o `http://<LAN_IP>:3000`) — Usuario: `admin` | Contraseña: `admin`
@@ -87,27 +88,34 @@ git clone https://github.com/jcgmU/resto.git
 cd resto
 pnpm install
 
-# 2. Levantar el backend completo (Postgres, Redis, Gateway e Identity/Catalog/Session/Ordering)
+# 2. Definir JWT_SECRET (obligatorio) en el archivo .env de la raíz o en el entorno
+#    Ejemplo en Bash:
+echo "JWT_SECRET=$(openssl rand -hex 48)" >> .env
+#    (En PowerShell también puedes exportarlo en la sesión: $env:JWT_SECRET="tu-secreto-aleatorio")
+
+# 3. Levantar el backend completo (Postgres, Redis, Gateway e Identity/Catalog/Session/Ordering)
 #    Las migraciones de base de datos se aplican solas al arrancar cada servicio.
 docker compose --profile services up -d --build
 
-# 3. Comprobar que todo está sano (debe decir "ok" en los 7 componentes)
+# 4. Comprobar que todo está sano (debe decir "ok" en los 7 componentes)
 curl http://localhost:4000/health
 
-# 4. Construir los paquetes compartidos (los frontends los necesitan)
+# 5. Construir los paquetes compartidos (los frontends los necesitan)
 pnpm build
 
-# 5. Configurar los frontends (flags de funcionalidad; ver sección 6)
+# 6. Configurar los frontends (flags de funcionalidad; ver sección 6)
 cp apps/admin-dashboard/.env.example apps/admin-dashboard/.env.local
 cp apps/client-pwa/.env.example      apps/client-pwa/.env.local
 
-# 6. Levantar los dos frontends (cada uno en su terminal)
+# 7. Levantar los dos frontends (cada uno en su terminal)
 pnpm --filter @apps/admin-dashboard dev     # http://localhost:3000
 pnpm --filter @apps/client-pwa dev          # http://localhost:3001
 ```
 
 Abre **http://localhost:3000/register** para crear tu restaurante y continúa con la [guía de uso](#3-guía-de-uso-paso-a-paso).
 
+> Si ejecutas cualquier servicio directamente sin Docker (`pnpm --filter <servicio> dev`, por ejemplo `@services/gateway`, `@services/identity`, `@services/catalog`, `@services/session` o `@services/ordering`), también es obligatorio tener `JWT_SECRET` definido en tu entorno antes de arrancarlo.
+>
 > Si el backend no responde en `/health`, revisa [Solución de problemas](#10-solución-de-problemas). Para detener todo: `docker compose --profile services down` (agrega `-v` para borrar también los datos).
 
 ---
@@ -269,7 +277,7 @@ El backend está contenedorizado (un `Dockerfile` por servicio). Los frontends s
 
 ### Lista de comprobación antes de salir a producción
 
-- [ ] `JWT_SECRET` y `POSTGRES_PASSWORD` cambiados (los valores por defecto del repositorio son solo para desarrollo).
+- [ ] `JWT_SECRET` configurado con un secreto criptográfico largo y único (`JWT_SECRET` es obligatorio y no tiene valor por defecto) y `POSTGRES_PASSWORD` cambiado respecto al valor por defecto de desarrollo.
 - [ ] `CORS_ORIGINS` contiene exactamente los orígenes públicos del admin y la PWA.
 - [ ] `PWA_BASE_URL` es la URL pública de la PWA: es la base de los enlaces/QR de las mesas.
 - [ ] `NEXT_PUBLIC_GATEWAY_URL` apunta al gateway público **antes** de ejecutar `build` de los frontends.
@@ -287,7 +295,7 @@ El backend está contenedorizado (un `Dockerfile` por servicio). Los frontends s
 
 | Variable | Por defecto | Para qué sirve |
 |---|---|---|
-| `JWT_SECRET` | `super-secret-jwt-key-oleada-0` | Firma de los tokens. **Cámbiala en producción** |
+| `JWT_SECRET` | *(obligatoria, sin valor por defecto)* | Firma de los tokens JWT. Debe definirse antes de levantar los servicios tanto con `docker compose` como al ejecutar `pnpm --filter <servicio> dev` (`pnpm demo` la genera automáticamente en `.env` si falta o está vacía) |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | `postgres` / `postgres` | Credenciales de Postgres. **Cambia la contraseña en producción** |
 | `POSTGRES_PORT` / `REDIS_PORT` | `5432` / `6379` | Puertos publicados en el host |
 | `GATEWAY_PORT` | `4000` | Puerto público del gateway |

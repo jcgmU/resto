@@ -6,7 +6,11 @@ describe('C. Smoke de infraestructura (Tests 28-30)', () => {
   const rootDir = path.resolve(__dirname, '../../..');
 
   test('28. docker compose config válido; servicios postgres, redis y gateway definidos con healthchecks', () => {
-    const output = execSync('docker compose config', { cwd: rootDir, encoding: 'utf8' });
+    const output = execSync('docker compose config', {
+      cwd: rootDir,
+      encoding: 'utf8',
+      env: process.env,
+    });
     expect(output).toBeDefined();
 
     // Validar servicios esenciales
