@@ -1,8 +1,13 @@
 import jwt from 'jsonwebtoken';
 import { GuestTokenIssuer, GuestTokenClaims } from '@packages/shared-types';
+import { requireJwtSecret, validateJwtSecret } from '../../config/requireJwtSecret';
 
 export class JwtGuestTokenIssuer implements GuestTokenIssuer {
-  constructor(private readonly secret: string = 'super-secret-jwt-key-oleada-0') {}
+  private readonly secret: string;
+
+  constructor(secret?: string) {
+    this.secret = secret === undefined ? requireJwtSecret() : validateJwtSecret(secret);
+  }
 
   issue(claims: GuestTokenClaims, ttlSeconds: number): string {
     const payload = {

@@ -17,16 +17,17 @@ pnpm demo
 El script de orquestación (`scripts/start-demo.mjs`):
 1. **Comprueba los prerrequisitos:** Verifica que Docker y Docker Compose estén instalados y que el daemon de Docker Desktop esté activo.
 2. **Detecta y prioriza la IP de red local (`LAN_IP`):** Inspecciona automáticamente todas las interfaces de red del host, excluye adaptadores virtuales o VPN (Tailscale, VirtualBox, VMware, Hyper-V, WSL, Docker, etc.) y rangos no alcanzables en la red física (como CGNAT `100.64.0.0/10`, link-local `169.254.0.0/16`, loopback `127.0.0.0/8` o `192.168.56.x` de VirtualBox). Selecciona la IPv4 más adecuada priorizando subredes locales estándar (`192.168.0.0/16` > `10.0.0.0/8` > `172.16.0.0/12` > otras) e imprime todas las candidatas detectadas tanto en el log de inicio (Paso 2) como en el banner final.
-3. **Inicia el backend en Docker:** Levanta los contenedores mediante `docker compose --profile services up -d` inyectando automáticamente:
+3. **Asegura `JWT_SECRET` en el archivo `.env` raíz:** Verifica si `JWT_SECRET` existe y tiene valor en `.env`; si falta o está vacío, genera automáticamente un secreto criptográfico aleatorio y lo escribe en `.env` (sin sobrescribir uno ya configurado).
+4. **Inicia el backend en Docker:** Levanta los contenedores mediante `docker compose --profile services up -d` inyectando automáticamente:
    - `CORS_ORIGINS`: Permite `localhost:3000`, `localhost:3001` y `http://<LAN_IP>:3000`, `http://<LAN_IP>:3001`.
    - `PWA_BASE_URL`: Configurada como `http://<LAN_IP>:3001` para que los códigos QR apunten a la IP alcanzable desde móviles.
    - `MIN_ADMIN_PASSWORD_LENGTH=4`: Habilita la contraseña corta de demo para el entorno local.
-4. **Espera la disponibilidad del Gateway:** Sondea `http://localhost:4000/health` hasta confirmar HTTP 200.
-5. **Compila los paquetes compartidos:** Ejecuta `pnpm --filter "@packages/*" run build` para asegurar que los contratos de `@packages/shared-types` y los estilos de `@packages/ui-components` estén disponibles para las apps.
-6. **Configura `.env.local` en los frontends:** Actualiza `apps/admin-dashboard/.env.local` y `apps/client-pwa/.env.local` con `NEXT_PUBLIC_GATEWAY_URL=http://<LAN_IP>:4000` y `NEXT_PUBLIC_FEATURE_FLAGS=kitchen-display:true,payments:true` (realizando un merge que preserva configuraciones previas).
-7. **Ejecuta el seed de datos demo:** Corre `scripts/seed-demo.mjs` con lógica idempotente y reintentos automáticos, asegurando que categorías, productos, modificadores, mesas y usuario administrador queden listos.
-8. **Inicia los servidores de desarrollo:** Lanza concurrentemente el panel de administración (`:3000`) y la PWA de clientes (`:3001`), prefijando sus logs con `[admin]` y `[pwa]`.
-9. **Muestra el banner de acceso:** Imprime las direcciones URL tanto locales como de red LAN y las instrucciones de control.
+5. **Espera la disponibilidad del Gateway:** Sondea `http://localhost:4000/health` hasta confirmar HTTP 200.
+6. **Compila los paquetes compartidos:** Ejecuta `pnpm --filter "@packages/*" run build` para asegurar que los contratos de `@packages/shared-types` y los estilos de `@packages/ui-components` estén disponibles para las apps.
+7. **Configura `.env.local` en los frontends:** Actualiza `apps/admin-dashboard/.env.local` y `apps/client-pwa/.env.local` con `NEXT_PUBLIC_GATEWAY_URL=http://<LAN_IP>:4000` y `NEXT_PUBLIC_FEATURE_FLAGS=kitchen-display:true,payments:true` (realizando un merge que preserva configuraciones previas).
+8. **Ejecuta el seed de datos demo:** Corre `scripts/seed-demo.mjs` con lógica idempotente y reintentos automáticos, asegurando que categorías, productos, modificadores, mesas y usuario administrador queden listos.
+9. **Inicia los servidores de desarrollo:** Lanza concurrentemente el panel de administración (`:3000`) y la PWA de clientes (`:3001`), prefijando sus logs con `[admin]` y `[pwa]`.
+10. **Muestra el banner de acceso:** Imprime las direcciones URL tanto locales como de red LAN y las instrucciones de control.
 
 ### Selección de Interfaz y Forzado de `LAN_IP`
 
@@ -42,6 +43,13 @@ Si el host dispone de múltiples interfaces de red activas (por ejemplo, Wi-Fi y
   ```
 
 Cuando `LAN_IP` está definida, `start-demo.mjs` utiliza dicha dirección con prioridad absoluta para el cálculo de CORS en el Gateway, las URLs de los códigos QR y las variables en `.env.local` de las aplicaciones frontend.
+
+### Vía manual con `docker compose` y arranque local de servicios (`JWT_SECRET` obligatorio)
+
+A diferencia de `pnpm demo` (que genera automáticamente `JWT_SECRET` en `.env` si falta o está vacío), `JWT_SECRET` **no tiene valor por defecto** y es obligatorio en las demás vías de arranque:
+
+- **Vía manual con Docker Compose:** antes de ejecutar `docker compose --profile services up -d --build`, define `JWT_SECRET` en el archivo `.env` de la raíz del repositorio (por ejemplo, `echo "JWT_SECRET=$(openssl rand -hex 48)" >> .env`) o expórtalo como variable de entorno en tu terminal.
+- **Arranque local de microservicios sin Docker (`pnpm --filter <servicio> dev`):** cada servicio exige tener `JWT_SECRET` definido en el entorno antes de iniciar; si falta o está vacío, el servicio fallará al arrancar. Asegúrate de exportarlo en la sesión (`export JWT_SECRET=...` en Bash o `$env:JWT_SECRET="..."` en PowerShell).
 
 ---
 
@@ -306,7 +314,7 @@ Si el teléfono móvil no puede cargar la PWA o no se conecta al Gateway tras es
 > ### Entorno estrictamente para Demostración y Pruebas Locales
 > - Las credenciales `admin` / `admin` y la configuración `MIN_ADMIN_PASSWORD_LENGTH=4` han sido diseñadas **exclusivamente para facilitar pruebas locales y evaluaciones en red de desarrollo**.
 > - **NUNCA DEBEN UTILIZARSE EN ENTORNOS DE PRODUCCIÓN**.
-> - En producción, la variable `MIN_ADMIN_PASSWORD_LENGTH` asume por defecto su valor seguro de `8` caracteres, las contraseñas deben cumplir políticas de alta entropía y secretos como `JWT_SECRET` y `POSTGRES_PASSWORD` deben generarse aleatoriamente mediante algoritmos criptográficos.
+> - En producción, la variable `MIN_ADMIN_PASSWORD_LENGTH` asume por defecto su valor seguro de `8` caracteres, las contraseñas deben cumplir políticas de alta entropía y secretos como `JWT_SECRET` (obligatorio en todos los entornos, sin valor por defecto) y `POSTGRES_PASSWORD` deben generarse aleatoriamente mediante algoritmos criptográficos.
 > - Si deseas personalizar la contraseña del usuario demo en pruebas locales, define la variable de entorno `DEMO_ADMIN_PASSWORD` antes de iniciar:
 >   ```bash
 >   DEMO_ADMIN_PASSWORD=MiContrasena123 pnpm demo

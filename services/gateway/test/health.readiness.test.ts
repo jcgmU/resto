@@ -2,7 +2,7 @@ import request from 'supertest';
 import nock from 'nock';
 import { createApp } from '../src/app';
 
-const TEST_SECRET = 'super-secret-jwt-key-oleada-0';
+const TEST_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-only-for-jest';
 process.env.JWT_SECRET = TEST_SECRET;
 process.env.IDENTITY_SERVICE_URL = 'http://localhost:4001';
 process.env.CATALOG_SERVICE_URL = 'http://localhost:4002';
