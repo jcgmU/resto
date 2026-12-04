@@ -44,7 +44,7 @@ jobs:
         run: pnpm -r run test
 
       - name: Run scripts helper tests
-        run: node --test scripts/lib/ensure-jwt-secret.test.mjs
+        run: node --test scripts/lib/ensure-jwt-secret.test.mjs scripts/lib/ensure-env-secret.test.mjs
 
       - name: Run real hardening harness (Postgres + Redis + E2E Gateway)
         run: pnpm test:hardening

@@ -1,4 +1,5 @@
 import { createCatalogApp } from './app';
+import { requireInternalSharedSecret } from './config/requireInternalSharedSecret';
 
 const PORT = process.env.PORT || 4002;
 
@@ -13,6 +14,7 @@ export function requireJwtSecret(value: string | undefined = process.env.JWT_SEC
 
 if (process.env.NODE_ENV !== 'test') {
   requireJwtSecret();
+  requireInternalSharedSecret();
   createCatalogApp().then((app) => {
     app.listen(PORT, () => {
       console.log(`Catalog Service running on port ${PORT}`);

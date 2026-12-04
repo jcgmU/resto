@@ -61,7 +61,7 @@ pnpm demo
 Este comando automatiza todo el proceso:
 1. Comprueba que Docker Desktop y Docker Compose estén en ejecución.
 2. Detecta la dirección IP de tu red local (`LAN_IP`).
-3. Asegura `JWT_SECRET` en el archivo `.env` de la raíz: si falta o está vacío, genera automáticamente un secreto aleatorio (sin sobrescribir uno ya existente).
+3. Asegura `JWT_SECRET` e `INTERNAL_SHARED_SECRET` en el archivo `.env` de la raíz: si alguno falta o está vacío, genera automáticamente un secreto aleatorio distinto para cada variable (sin sobrescribir valores ya existentes).
 4. Levanta los contenedores del backend en Docker (`services`) con CORS y URLs configurados para tu IP local.
 5. Espera a que el Gateway (`:4000`) esté disponible y compila los paquetes compartidos (`@packages/*`).
 6. Configura `.env.local` en ambos frontends con `NEXT_PUBLIC_GATEWAY_URL` y las *feature flags* activas.
@@ -88,10 +88,15 @@ git clone https://github.com/jcgmU/resto.git
 cd resto
 pnpm install
 
-# 2. Definir JWT_SECRET (obligatorio) en el archivo .env de la raíz o en el entorno
+# 2. Definir JWT_SECRET e INTERNAL_SHARED_SECRET (ambos obligatorios, sin valor por defecto y
+#    distintos entre sí) en el archivo .env de la raíz o en el entorno.
+#    INTERNAL_SHARED_SECRET debe tener el mismo valor en los 5 servicios
+#    (gateway, identity, catalog, session, ordering).
 #    Ejemplo en Bash:
 echo "JWT_SECRET=$(openssl rand -hex 48)" >> .env
-#    (En PowerShell también puedes exportarlo en la sesión: $env:JWT_SECRET="tu-secreto-aleatorio")
+echo "INTERNAL_SHARED_SECRET=$(openssl rand -hex 48)" >> .env
+#    (En PowerShell también puedes exportarlos en la sesión:
+#     $env:JWT_SECRET="tu-secreto-jwt"; $env:INTERNAL_SHARED_SECRET="tu-secreto-interno")
 
 # 3. Levantar el backend completo (Postgres, Redis, Gateway e Identity/Catalog/Session/Ordering)
 #    Las migraciones de base de datos se aplican solas al arrancar cada servicio.
@@ -114,7 +119,7 @@ pnpm --filter @apps/client-pwa dev          # http://localhost:3001
 
 Abre **http://localhost:3000/register** para crear tu restaurante y continúa con la [guía de uso](#3-guía-de-uso-paso-a-paso).
 
-> Si ejecutas cualquier servicio directamente sin Docker (`pnpm --filter <servicio> dev`, por ejemplo `@services/gateway`, `@services/identity`, `@services/catalog`, `@services/session` o `@services/ordering`), también es obligatorio tener `JWT_SECRET` definido en tu entorno antes de arrancarlo.
+> Si ejecutas cualquier servicio directamente sin Docker (`pnpm --filter <servicio> dev`, por ejemplo `@services/gateway`, `@services/identity`, `@services/catalog`, `@services/session` o `@services/ordering`), también es obligatorio tener `JWT_SECRET` e `INTERNAL_SHARED_SECRET` definidos en tu entorno antes de arrancarlo (sin valor por defecto, distintos entre sí y con el mismo `INTERNAL_SHARED_SECRET` en los 5 servicios).
 >
 > Si el backend no responde en `/health`, revisa [Solución de problemas](#10-solución-de-problemas). Para detener todo: `docker compose --profile services down` (agrega `-v` para borrar también los datos).
 
@@ -245,6 +250,7 @@ El backend está contenedorizado (un `Dockerfile` por servicio). Los frontends s
 
    ```env
    JWT_SECRET=<cadena larga y aleatoria, p. ej. openssl rand -hex 48>
+   INTERNAL_SHARED_SECRET=<otra cadena larga y aleatoria distinta de JWT_SECRET, p. ej. openssl rand -hex 48>
    POSTGRES_PASSWORD=<contraseña fuerte>
    CORS_ORIGINS=https://admin.tudominio.com,https://carta.tudominio.com
    PWA_BASE_URL=https://carta.tudominio.com
@@ -277,7 +283,7 @@ El backend está contenedorizado (un `Dockerfile` por servicio). Los frontends s
 
 ### Lista de comprobación antes de salir a producción
 
-- [ ] `JWT_SECRET` configurado con un secreto criptográfico largo y único (`JWT_SECRET` es obligatorio y no tiene valor por defecto) y `POSTGRES_PASSWORD` cambiado respecto al valor por defecto de desarrollo.
+- [ ] `JWT_SECRET` e `INTERNAL_SHARED_SECRET` configurados con secretos criptográficos largos, únicos y distintos entre sí (ambos obligatorios y sin valor por defecto; `INTERNAL_SHARED_SECRET` debe ser el mismo en los 5 servicios: `gateway`, `identity`, `catalog`, `session`, `ordering`) y `POSTGRES_PASSWORD` cambiado respecto al valor por defecto de desarrollo.
 - [ ] `CORS_ORIGINS` contiene exactamente los orígenes públicos del admin y la PWA.
 - [ ] `PWA_BASE_URL` es la URL pública de la PWA: es la base de los enlaces/QR de las mesas.
 - [ ] `NEXT_PUBLIC_GATEWAY_URL` apunta al gateway público **antes** de ejecutar `build` de los frontends.
@@ -295,7 +301,8 @@ El backend está contenedorizado (un `Dockerfile` por servicio). Los frontends s
 
 | Variable | Por defecto | Para qué sirve |
 |---|---|---|
-| `JWT_SECRET` | *(obligatoria, sin valor por defecto)* | Firma de los tokens JWT. Debe definirse antes de levantar los servicios tanto con `docker compose` como al ejecutar `pnpm --filter <servicio> dev` (`pnpm demo` la genera automáticamente en `.env` si falta o está vacía) |
+| `JWT_SECRET` | *(obligatoria, sin valor por defecto)* | Firma de los tokens JWT. Debe definirse antes de levantar los servicios tanto con `docker compose` como al ejecutar `pnpm --filter <servicio> dev` (`pnpm demo` la genera automáticamente en `.env` si falta o está vacía, sin sobrescribir una existente) |
+| `INTERNAL_SHARED_SECRET` | *(obligatoria, sin valor por defecto)* | Secreto compartido para autenticar la comunicación interna entre servicios. Debe tener el **mismo valor** en los 5 servicios (`gateway`, `identity`, `catalog`, `session`, `ordering`) y ser **distinto de `JWT_SECRET`**. Debe definirse antes de levantar los servicios tanto con `docker compose` como al ejecutar `pnpm --filter <servicio> dev` (`pnpm demo` la genera automáticamente en `.env` si falta o está vacía, sin sobrescribir una existente) |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | `postgres` / `postgres` | Credenciales de Postgres. **Cambia la contraseña en producción** |
 | `POSTGRES_PORT` / `REDIS_PORT` | `5432` / `6379` | Puertos publicados en el host |
 | `GATEWAY_PORT` | `4000` | Puerto público del gateway |

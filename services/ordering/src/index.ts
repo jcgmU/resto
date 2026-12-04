@@ -1,6 +1,7 @@
 import http from 'http';
 import { createOrderingApp } from './app';
 import { config } from './config';
+import { requireInternalSharedSecret } from './config/requireInternalSharedSecret';
 import { SocketIoRealtimeEmitter } from './infrastructure/realtime/SocketIoRealtimeEmitter';
 import { RedisEventSubscriber } from './infrastructure/events/RedisEventSubscriber';
 import { wireRealtimeEvents } from './infrastructure/realtime/realtimeWiring';
@@ -11,6 +12,7 @@ export * from './application/OrderUseCases';
 export * from './app';
 
 if (process.env.NODE_ENV !== 'test') {
+  requireInternalSharedSecret();
   const PORT = process.env.ORDERING_PORT || process.env.PORT || 4004;
   const server = http.createServer(app);
   const emitter = new SocketIoRealtimeEmitter(server, config.jwtSecret);
