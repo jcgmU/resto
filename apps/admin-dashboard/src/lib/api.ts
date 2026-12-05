@@ -235,6 +235,44 @@ export class ApiClient {
     return refreshed.ok ? refreshed.accessToken : null;
   }
 
+  private static async _readResponseData(res: any): Promise<any> {
+    const isJson = res.headers?.get?.('content-type')?.includes('application/json');
+    return isJson ? await res.json() : await res.text();
+  }
+
+  private static _parseErrorPayload(data: any): {
+    message: string;
+    code: string;
+    details: any;
+  } {
+    const nestedError = data && typeof data === 'object' && 'error' in data ? data.error : null;
+    const errObj =
+      nestedError && typeof nestedError === 'object'
+        ? nestedError
+        : typeof data === 'object' && data !== null
+          ? data
+          : null;
+
+    const message =
+      errObj?.message ||
+      (typeof nestedError === 'string' ? nestedError : null) ||
+      (typeof data === 'object' && data !== null ? data.message : null) ||
+      (typeof data === 'string' && data ? data : null) ||
+      'Error en la petición';
+
+    const code =
+      errObj?.code ||
+      (typeof data === 'object' && data !== null ? data.code : null) ||
+      (typeof nestedError === 'string' ? nestedError : null) ||
+      'UNKNOWN';
+
+    const details =
+      errObj?.details ??
+      (typeof data === 'object' && data !== null ? data.details : undefined);
+
+    return { message, code, details };
+  }
+
   static async request(url: string, options: any = {}): Promise<any> {
     const baseUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:4000';
     const fullUrl = url.startsWith('http') ? url : `${baseUrl}${url}`;
@@ -249,84 +287,79 @@ export class ApiClient {
 
     try {
       const res = await fetch(fullUrl, { ...options, headers });
+      let prefetched: { hasData: true; data: any } | { hasData: false } = { hasData: false };
 
       if (
         res.status === 401 &&
         !options._retried &&
         url !== '/v1/auth/refresh'
       ) {
-        // Si la sesión sigue en la misma generación y otra petición hermana ya rotó el accessToken,
-        // reintentamos directamente con el nuevo token sin disparar otro refresh.
-        if (
-          ApiClient._authGeneration === requestGeneration &&
-          ApiClient.token &&
-          ApiClient.token !== token
-        ) {
-          return ApiClient.request(url, { ...options, _retried: true });
+        try {
+          const inspectionTarget =
+            typeof (res as any).clone === 'function' ? (res as any).clone() : res;
+          const inspectedData = await ApiClient._readResponseData(inspectionTarget);
+          prefetched = { hasData: true, data: inspectedData };
+        } catch {
+          prefetched = { hasData: false };
         }
 
-        // Si seguimos en la misma generación y hay refreshToken disponible, coordinamos un único refresh.
-        if (
-          ApiClient._authGeneration === requestGeneration &&
-          ApiClient.refreshToken
-        ) {
-          if (!ApiClient._refreshPromise || ApiClient._refreshGeneration !== requestGeneration) {
-            ApiClient._refreshGeneration = requestGeneration;
-            ApiClient._refreshPromise = ApiClient._performRefresh(
-              baseUrl,
-              requestGeneration,
-              ApiClient.refreshToken
-            );
+        const inspectedCode = prefetched.hasData
+          ? ApiClient._parseErrorPayload(prefetched.data).code
+          : null;
+
+        if (inspectedCode !== 'INVALID_CREDENTIALS') {
+          // Si la sesión sigue en la misma generación y otra petición hermana ya rotó el accessToken,
+          // reintentamos directamente con el nuevo token sin disparar otro refresh.
+          if (
+            ApiClient._authGeneration === requestGeneration &&
+            ApiClient.token &&
+            ApiClient.token !== token
+          ) {
+            return ApiClient.request(url, { ...options, _retried: true });
           }
 
-          const refreshedResult = await ApiClient._refreshPromise;
-
-          if (ApiClient._authGeneration === requestGeneration) {
-            if (refreshedResult.ok && refreshedResult.accessToken) {
-              return ApiClient.request(url, { ...options, _retried: true });
+          // Si seguimos en la misma generación y hay refreshToken disponible, coordinamos un único refresh.
+          if (
+            ApiClient._authGeneration === requestGeneration &&
+            ApiClient.refreshToken
+          ) {
+            if (!ApiClient._refreshPromise || ApiClient._refreshGeneration !== requestGeneration) {
+              ApiClient._refreshGeneration = requestGeneration;
+              ApiClient._refreshPromise = ApiClient._performRefresh(
+                baseUrl,
+                requestGeneration,
+                ApiClient.refreshToken
+              );
             }
 
-            if (!refreshedResult.ok && refreshedResult.kind === 'network_error') {
-              throw refreshedResult.error ?? ApiClient._createNetworkError();
+            const refreshedResult = await ApiClient._refreshPromise;
+
+            if (ApiClient._authGeneration === requestGeneration) {
+              if (refreshedResult.ok && refreshedResult.accessToken) {
+                return ApiClient.request(url, { ...options, _retried: true });
+              }
+
+              if (!refreshedResult.ok && refreshedResult.kind === 'network_error') {
+                throw refreshedResult.error ?? ApiClient._createNetworkError();
+              }
             }
+
+            throw ApiClient._createSessionExpiredError();
           }
-
-          throw ApiClient._createSessionExpiredError();
         }
       }
 
-      const isJson = res.headers.get('content-type')?.includes('application/json');
-      const data = isJson ? await res.json() : await res.text();
+      const data = prefetched.hasData
+        ? prefetched.data
+        : await ApiClient._readResponseData(res);
 
       if (!res.ok) {
-        const nestedError = data && typeof data === 'object' && 'error' in data ? data.error : null;
-        const errObj =
-          nestedError && typeof nestedError === 'object'
-            ? nestedError
-            : typeof data === 'object' && data !== null
-              ? data
-              : null;
-
-        const message =
-          errObj?.message ||
-          (typeof nestedError === 'string' ? nestedError : null) ||
-          (typeof data === 'object' && data !== null ? data.message : null) ||
-          (typeof data === 'string' && data ? data : null) ||
-          'Error en la petición';
-
-        const code =
-          errObj?.code ||
-          (typeof data === 'object' && data !== null ? data.code : null) ||
-          (typeof nestedError === 'string' ? nestedError : null) ||
-          'UNKNOWN';
+        const { message, code, details } = ApiClient._parseErrorPayload(data);
 
         const error: any = new Error(message);
         error.status = res.status;
         error.code = code;
         error.data = data;
-        const details =
-          errObj?.details ??
-          (typeof data === 'object' && data !== null ? data.details : undefined);
         if (details !== undefined) {
           error.details = details;
         }
