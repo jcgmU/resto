@@ -40,9 +40,21 @@ function toPersistedLifecycle(status: TableStatus | undefined): TableLifecycle {
   return parsed ?? 'active';
 }
 
+function normalizeUtcIso(rf: unknown): string | null {
+  if (typeof rf !== 'string') return null;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(rf)) {
+    return rf;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(rf)) {
+    return `${rf.slice(0, 19)}.000Z`;
+  }
+  return null;
+}
+
 export class InMemoryTableRepository implements TableRepository {
   private sessionRepo?: TableSessionRepository;
   private reservationRepo?: ReservationRepository;
+  private readonly now: () => Date;
 
   public tables: StoredTable[] = [
     {
@@ -67,9 +79,14 @@ export class InMemoryTableRepository implements TableRepository {
     },
   ];
 
-  constructor(sessionRepo?: TableSessionRepository, reservationRepo?: ReservationRepository) {
+  constructor(
+    sessionRepo?: TableSessionRepository,
+    reservationRepo?: ReservationRepository,
+    now: () => Date = () => new Date()
+  ) {
     this.sessionRepo = sessionRepo;
     this.reservationRepo = reservationRepo;
+    this.now = now;
   }
 
   setSessionRepository(repo: TableSessionRepository): void {
@@ -303,6 +320,10 @@ export class InMemoryTableRepository implements TableRepository {
       code: 'TABLE_HAS_ACTIVE_SESSION' | 'TABLE_HAS_ACTIVE_RESERVATION' | 'TABLE_NOT_FOUND';
     }> = [];
 
+    const now = this.now();
+    const nowIso = now.toISOString();
+    const cutoffIso = new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString();
+
     for (const item of items) {
       const idx = this.tables.findIndex(
         (t) => t.tenantId === tenantId && t.tableId === item.tableId
@@ -320,11 +341,35 @@ export class InMemoryTableRepository implements TableRepository {
         }
       }
 
+      const expiredReservations: ReservationDTO[] = [];
       if (this.reservationRepo) {
         const reservations = await this.reservationRepo.listByTable(tenantId, item.tableId);
-        if (reservations.some((r) => r.status === 'active')) {
+        let hasActiveReservation = false;
+        for (const r of reservations) {
+          if (r.tenantId !== tenantId || r.status !== 'active' || r.tableId !== item.tableId) {
+            continue;
+          }
+          const normRf = normalizeUtcIso(r.reservedFor);
+          if (!normRf || normRf >= cutoffIso) {
+            hasActiveReservation = true;
+            break;
+          }
+          expiredReservations.push(r);
+        }
+        if (hasActiveReservation) {
           failed.push({ tableId: item.tableId, code: 'TABLE_HAS_ACTIVE_RESERVATION' });
           continue;
+        }
+      }
+
+      if (this.reservationRepo && expiredReservations.length > 0) {
+        for (const expired of expiredReservations) {
+          const cancelled: ReservationDTO & { updatedAt?: string } = {
+            ...expired,
+            status: 'cancelled',
+            updatedAt: nowIso,
+          };
+          await this.reservationRepo.save(tenantId, cancelled);
         }
       }
 

@@ -1,8 +1,85 @@
 import Redis from 'ioredis';
-import { ReservationRepository, ReservationDTO, ReservationStatus } from '@packages/shared-types';
+import {
+  ReservationRepository,
+  ReservationDTO,
+  ReservationStatus,
+  DomainError,
+} from '@packages/shared-types';
 import { RedisKeys } from './keys';
 import { config } from '../../config';
 import { toRestaurantDateKey } from '../../domain/restaurantTime';
+
+export const LUA_SAVE_RESERVATION = `
+local resKey = KEYS[1]
+local tenantSet = KEYS[2]
+local tableSet = KEYS[3]
+local tableKey = KEYS[4]
+
+local tenantId = ARGV[1]
+local reservationTenantId = ARGV[2]
+local id = ARGV[3]
+local tableId = ARGV[4]
+local customerName = ARGV[5]
+local phone = ARGV[6]
+local partySize = ARGV[7]
+local reservedFor = ARGV[8]
+local status = ARGV[9]
+local createdAt = ARGV[10]
+local hasNotes = ARGV[11]
+local notes = ARGV[12]
+
+if status == 'active' then
+  local tableRaw = redis.call('GET', tableKey)
+  if not tableRaw then
+    return 'ERR_TABLE_NOT_FOUND'
+  end
+
+  local ok, tableObj = pcall(cjson.decode, tableRaw)
+  if not ok or type(tableObj) ~= 'table' then
+    return 'ERR_TABLE_NOT_FOUND'
+  end
+
+  if tableObj.tenantId ~= reservationTenantId or tableObj.tenantId ~= tenantId then
+    return 'ERR_TABLE_NOT_FOUND'
+  end
+
+  if tableObj.lifecycle == 'deleted' or tableObj.status == 'deleted' then
+    return 'ERR_TABLE_NOT_FOUND'
+  end
+end
+
+if hasNotes == '1' then
+  redis.call('HSET', resKey,
+    'id', id,
+    'tenantId', tenantId,
+    'tableId', tableId,
+    'customerName', customerName,
+    'phone', phone,
+    'partySize', partySize,
+    'reservedFor', reservedFor,
+    'status', status,
+    'createdAt', createdAt,
+    'notes', notes
+  )
+else
+  redis.call('HSET', resKey,
+    'id', id,
+    'tenantId', tenantId,
+    'tableId', tableId,
+    'customerName', customerName,
+    'phone', phone,
+    'partySize', partySize,
+    'reservedFor', reservedFor,
+    'status', status,
+    'createdAt', createdAt
+  )
+end
+
+redis.call('SADD', tenantSet, id)
+redis.call('SADD', tableSet, id)
+
+return 'OK'
+`;
 
 export class RedisReservationRepository implements ReservationRepository {
   constructor(
@@ -14,27 +91,35 @@ export class RedisReservationRepository implements ReservationRepository {
     const key = RedisKeys.reservation(reservation.id);
     const tenantSet = RedisKeys.tenantReservations(tenantId);
     const tableSet = RedisKeys.tableReservations(reservation.tableId);
+    const tableKey = RedisKeys.table(tenantId, reservation.tableId);
+    const reservationTenantId = reservation.tenantId || tenantId;
+    const hasNotes = reservation.notes ? '1' : '0';
+    const notes = reservation.notes ?? '';
 
-    const fields: Record<string, string> = {
-      id: reservation.id,
+    const result = await this.redis.eval(
+      LUA_SAVE_RESERVATION,
+      4,
+      key,
+      tenantSet,
+      tableSet,
+      tableKey,
       tenantId,
-      tableId: reservation.tableId,
-      customerName: reservation.customerName,
-      phone: reservation.phone,
-      partySize: String(reservation.partySize),
-      reservedFor: reservation.reservedFor,
-      status: reservation.status,
-      createdAt: reservation.createdAt,
-    };
-    if (reservation.notes) {
-      fields.notes = reservation.notes;
-    }
+      reservationTenantId,
+      reservation.id,
+      reservation.tableId,
+      reservation.customerName,
+      reservation.phone,
+      String(reservation.partySize),
+      reservation.reservedFor,
+      reservation.status,
+      reservation.createdAt,
+      hasNotes,
+      notes
+    );
 
-    const multi = this.redis.multi();
-    multi.hset(key, fields);
-    multi.sadd(tenantSet, reservation.id);
-    multi.sadd(tableSet, reservation.id);
-    await multi.exec();
+    if (result === 'ERR_TABLE_NOT_FOUND') {
+      throw new DomainError('TABLE_NOT_FOUND', `Mesa ${reservation.tableId} no encontrada`);
+    }
 
     return reservation;
   }

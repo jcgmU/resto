@@ -211,6 +211,19 @@ export const LUA_SOFT_DELETE_MANY = `
 local setKey = KEYS[1]
 local tenantId = ARGV[1]
 local items = cjson.decode(ARGV[2])
+local cutoffIso = ARGV[3]
+local nowIso = ARGV[4]
+
+local function normalize_utc_iso(rf)
+  if type(rf) ~= 'string' then return nil end
+  if string.match(rf, '^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d%.%d%d%dZ$') then
+    return rf
+  end
+  if string.match(rf, '^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%dZ$') then
+    return string.sub(rf, 1, 19) .. '.000Z'
+  end
+  return nil
+end
 
 local deleted = {}
 local failed = {}
@@ -248,12 +261,18 @@ for _, item in ipairs(items) do
         local resSetKey = 'table:' .. tableId .. ':reservations'
         local resIds = redis.call('SMEMBERS', resSetKey)
         local hasActiveReservation = false
+        local expiredResKeys = {}
         for _, resId in ipairs(resIds) do
           local resKey = 'reservation:' .. resId
-          local resFields = redis.call('HMGET', resKey, 'tenantId', 'status')
-          if resFields[1] == tenantId and resFields[2] == 'active' then
-            hasActiveReservation = true
-            break
+          local resFields = redis.call('HMGET', resKey, 'tenantId', 'status', 'tableId', 'reservedFor')
+          if resFields[1] == tenantId and resFields[2] == 'active' and resFields[3] == tableId then
+            local normRf = normalize_utc_iso(resFields[4])
+            if not normRf or normRf >= cutoffIso then
+              hasActiveReservation = true
+              break
+            else
+              table.insert(expiredResKeys, resKey)
+            end
           end
         end
 
@@ -262,6 +281,9 @@ for _, item in ipairs(items) do
         else
           if activeSessionId then
             redis.call('DEL', pointerKey)
+          end
+          for _, expResKey in ipairs(expiredResKeys) do
+            redis.call('HSET', expResKey, 'status', 'cancelled', 'updatedAt', nowIso)
           end
           tableObj.status = 'deleted'
           tableObj.deletedAt = item.deletedAt
@@ -280,7 +302,10 @@ return cjson.encode({ deleted = deleted, failed = failed })
 `;
 
 export class RedisTableRepository implements TableRepository {
-  constructor(private readonly redis: Redis) {}
+  constructor(
+    private readonly redis: Redis,
+    private readonly now: () => Date = () => new Date()
+  ) {}
 
   async save(tenantId: string, table: TableDTO & { qrKey: string; labelKey?: string }): Promise<TableDTO> {
     const key = RedisKeys.table(tenantId, table.tableId);
@@ -486,12 +511,17 @@ export class RedisTableRepository implements TableRepository {
     if (!items.length) return { deleted: [], failed: [] };
 
     const setKey = RedisKeys.tenantTables(tenantId);
+    const now = this.now();
+    const nowIso = now.toISOString();
+    const cutoffIso = new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString();
     const rawRes = await this.redis.eval(
       LUA_SOFT_DELETE_MANY,
       1,
       setKey,
       tenantId,
-      JSON.stringify(items)
+      JSON.stringify(items),
+      cutoffIso,
+      nowIso
     );
 
     const res = JSON.parse(rawRes as string);
