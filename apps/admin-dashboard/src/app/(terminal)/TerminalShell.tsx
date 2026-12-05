@@ -109,6 +109,8 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
         display: 'flex',
         flexDirection: 'column',
         minHeight: '100vh',
+        width: '100%',
+        maxWidth: '100%',
         backgroundColor: 'var(--bento-page-bg)',
         color: 'var(--bento-text)',
         fontFamily: 'var(--bento-font-body)',
@@ -119,9 +121,14 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
       <header
         style={{
           display: 'flex',
+          flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0.75rem 1.5rem',
+          gap: '0.5rem',
+          padding: '0.5rem clamp(0.75rem, 3vw, 1.5rem)',
+          width: '100%',
+          maxWidth: '100%',
+          boxSizing: 'border-box',
           backgroundColor: 'rgba(255, 255, 255, 0.65)',
           backdropFilter: 'blur(10px)',
           WebkitBackdropFilter: 'blur(10px)',
@@ -132,11 +139,21 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
           zIndex: 100,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.75rem',
+            minWidth: 0,
+            maxWidth: '100%',
+            flex: '1 1 auto',
+          }}
+        >
           <div
             style={{
               width: '2rem',
               height: '2rem',
+              flexShrink: 0,
               borderRadius: 'var(--bento-pill-radius)',
               backgroundColor: 'var(--bento-primary)',
               color: 'var(--bento-card-bg-solid)',
@@ -149,7 +166,7 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
           >
             R
           </div>
-          <div>
+          <div style={{ minWidth: 0, maxWidth: '100%' }}>
             <h1
               data-testid="terminal-header-title"
               style={{
@@ -159,6 +176,9 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
                 fontFamily: 'var(--bento-font-heading)',
                 color: 'var(--bento-text-strong)',
                 lineHeight: 1.2,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
               }}
             >
               {title}
@@ -166,12 +186,27 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: '0.5rem',
+            minWidth: 0,
+            maxWidth: '100%',
+          }}
+        >
           {canGoToPanel && (
             <button
               type="button"
               onClick={() => router.push('/dashboard')}
               style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                minHeight: 'var(--bento-touch-target)',
+                maxWidth: '100%',
+                boxSizing: 'border-box',
                 background: 'rgba(255, 255, 255, 0.7)',
                 border: '1px solid var(--bento-border)',
                 borderRadius: 'var(--bento-inner-radius)',
@@ -186,12 +221,25 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
             </button>
           )}
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              minWidth: 0,
+              maxWidth: '100%',
+            }}
+          >
             <span
               style={{
                 fontSize: '0.875rem',
                 fontWeight: 600,
                 color: 'var(--bento-text-strong)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                minWidth: 0,
+                maxWidth: '100%',
               }}
             >
               {currentUser?.displayName || 'Usuario'}
@@ -204,6 +252,7 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
                 borderRadius: 'var(--bento-pill-radius)',
                 backgroundColor: 'rgba(0, 0, 0, 0.06)',
                 color: 'var(--bento-text-muted)',
+                flexShrink: 0,
               }}
             >
               {roleLabel}
@@ -215,6 +264,12 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
             onClick={() => setChangePasswordOpen(true)}
             data-testid="terminal-change-password-btn"
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: 'var(--bento-touch-target)',
+              maxWidth: '100%',
+              boxSizing: 'border-box',
               backgroundColor: 'var(--bento-card-bg-solid)',
               border: '1px solid var(--bento-border)',
               borderRadius: 'var(--bento-inner-radius)',
@@ -234,6 +289,12 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
             onClick={handleLogout}
             data-testid="terminal-logout-btn"
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: 'var(--bento-touch-target)',
+              maxWidth: '100%',
+              boxSizing: 'border-box',
               background: 'none',
               border: '1px solid rgba(220, 53, 69, 0.3)',
               borderRadius: 'var(--bento-inner-radius)',
