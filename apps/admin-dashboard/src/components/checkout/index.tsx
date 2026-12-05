@@ -170,7 +170,7 @@ export function ActiveTablesGrid({
                       style={{
                         textAlign: 'left',
                         padding: '6px 8px',
-                        minHeight: '36px',
+                        minHeight: 'var(--bento-touch-target)',
                         borderRadius: 'var(--bento-inner-radius)',
                         border: s.sessionId === selectedSessionId ? '2px solid var(--bento-primary)' : '1px solid var(--bento-border)',
                         background: 'var(--bento-card-bg-solid)',

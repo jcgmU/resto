@@ -53,6 +53,21 @@ describe('Checkout: cada mesa se muestra una sola vez', () => {
     );
     expect(container.querySelectorAll('[data-selected="true"]')).toHaveLength(1);
   });
+
+  test('cada botón de sesión en una tarjeta agrupada tiene minHeight var(--bento-touch-target)', () => {
+    render(
+      <ActiveTablesGrid
+        sessions={[session('s-old', 'tbl-A', '2026-10-12T09:00:00.000Z'), session('s-new', 'tbl-A', '2026-10-12T11:00:00.000Z')]}
+        tables={tables}
+        onSelectSession={jest.fn()}
+      />,
+    );
+    const buttons = screen.getAllByRole('button', { name: /Sesión #/ });
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      expect(button).toHaveStyle({ minHeight: 'var(--bento-touch-target)' });
+    }
+  });
 });
 
 describe('Checkout: refetch fuera de orden', () => {
