@@ -29,14 +29,32 @@ export interface CartRepository {
   restoreCart?(tenantId: string, sessionId: string, cart: CartDTO, ttlSeconds: number): Promise<void>;
 }
 
+export interface ExpectedOrderState {
+  status: OrderStatus;
+  kitchenStatus?: OrderStatus | null;
+  barStatus?: OrderStatus | null;
+}
+
 export interface OrderRepository {
   save(tenantId: string, order: OrderDTO): Promise<OrderDTO>;
   findById(tenantId: string, id: string): Promise<OrderDTO | null>;
   listByTenant(tenantId: string, filter?: { status?: OrderStatus; tableId?: string }): Promise<OrderDTO[]>;
   listBySession(tenantId: string, sessionId: string): Promise<OrderDTO[]>;
-  cancel(tenantId: string, id: string, cancelledAt: Date): Promise<OrderDTO>;
-  cancelForCheckout(tenantId: string, orderIds: string[], at: Date): Promise<OrderDTO[]>;
-  updateStatus(tenantId: string, id: string, status: OrderStatus, updatedAt: Date, destMeta?: { kitchenStatus?: OrderStatus; barStatus?: OrderStatus }): Promise<OrderDTO>;
+  cancel(
+    tenantId: string,
+    id: string,
+    cancelledAt: Date,
+    expectedState?: ExpectedOrderState
+  ): Promise<OrderDTO>;
+  cancelForCheckout(tenantId: string, orderIds: string[], at: Date, tx?: any): Promise<OrderDTO[]>;
+  updateStatus(
+    tenantId: string,
+    id: string,
+    status: OrderStatus,
+    updatedAt: Date,
+    destMeta?: { kitchenStatus?: OrderStatus; barStatus?: OrderStatus },
+    expectedState?: ExpectedOrderState
+  ): Promise<OrderDTO>;
   updateDelay?(tenantId: string, id: string, delayMinutes: number): Promise<OrderDTO>;
   getOrderHistory?(tenantId: string, orderId: string): Promise<OrderHistoryEventDTO[]>;
 }

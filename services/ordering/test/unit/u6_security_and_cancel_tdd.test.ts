@@ -177,31 +177,29 @@ describe('U6 TDD — Q7 (Cancelación solo A/M + destinos), H1 (Role case-insens
 
     it('PrismaOrderRepository.cancel actualiza kitchenStatus y barStatus no nulos a CANCELLED', async () => {
       const updateCalls: any[] = [];
+      const currentRecord = {
+        id: 'ord-p-1',
+        tenantId,
+        sessionId: sessionA,
+        tableId: 'mesa-1',
+        status: 'IN_KITCHEN',
+        kitchenStatus: 'IN_KITCHEN',
+        barStatus: null as string | null,
+        total: 25,
+        delayMinutes: 0,
+        createdAt: new Date(),
+        cancelledAt: null as Date | null,
+        items: [],
+      };
       const mockTx: any = {
         order: {
-          findFirst: jest.fn().mockResolvedValue({
-            id: 'ord-p-1',
-            tenantId,
-            status: 'IN_KITCHEN',
-            kitchenStatus: 'IN_KITCHEN',
-            barStatus: null,
-          }),
-          update: jest.fn(async (args: any) => {
+          findFirst: jest.fn(async () => ({ ...currentRecord })),
+          updateMany: jest.fn(async (args: any) => {
             updateCalls.push(args);
-            return {
-              id: 'ord-p-1',
-              tenantId,
-              sessionId: sessionA,
-              tableId: 'mesa-1',
-              status: 'CANCELLED',
-              kitchenStatus: args.data.kitchenStatus ?? 'IN_KITCHEN',
-              barStatus: null,
-              total: 25,
-              delayMinutes: 0,
-              createdAt: new Date(),
-              cancelledAt: args.data.cancelledAt,
-              items: [],
-            };
+            currentRecord.status = args.data.status;
+            currentRecord.kitchenStatus = args.data.kitchenStatus ?? currentRecord.kitchenStatus;
+            currentRecord.cancelledAt = args.data.cancelledAt;
+            return { count: 1 };
           }),
         },
         orderStatusEvent: {

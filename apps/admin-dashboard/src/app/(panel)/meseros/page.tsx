@@ -13,8 +13,8 @@ import {
   fetchZones,
   fetchMenu,
   staffOpenSession,
-  addWaiterCartItem,
-  confirmWaiterOrder,
+  syncAndConfirmWaiterOrder,
+  discardPendingWaiterCart,
   fetchTenantSettings,
   getAuthenticatedStaffUser,
   WaiterCategory,
@@ -190,6 +190,10 @@ export default function WaiterTerminalPage() {
       return;
     }
 
+    if (activeSessionId) {
+      void discardPendingWaiterCart(activeSessionId);
+    }
+
     setError(null);
     setSelectedTable(table);
     setActiveSessionId(null);
@@ -304,23 +308,23 @@ export default function WaiterTerminalPage() {
       // (b) addedBy = usuario staff real (nombre/email/displayName del usuario autenticado obtenido de la sesión/token, no 'Mesero' hardcodeado)
       const realStaffUser = getAuthenticatedStaffUser();
 
-      // 1. Agregar cada ítem del carrito temporal al carrito del backend con su x-session-id y addedBy real
-      for (const item of cart) {
-        await addWaiterCartItem(sessionId, {
+      // Sincronizar únicamente diferencias pendientes y confirmar orden
+      await syncAndConfirmWaiterOrder(
+        sessionId,
+        cart.map((item) => ({
           productId: item.productId,
           quantity: item.quantity,
           notes: item.notes,
           productName: item.name,
           unitPrice: item.price,
           addedBy: realStaffUser,
-        });
-      }
-
-      // 2. Confirmar orden con x-session-id y notas generales
-      await confirmWaiterOrder(sessionId, {
-        tableId: selectedTable.tableId,
-        notes: generalNotes,
-      });
+        })),
+        {
+          tableId: selectedTable.tableId,
+          notes: generalNotes,
+        },
+        { addedBy: realStaffUser }
+      );
 
       setSuccessMessage(
         `¡Pedido enviado a cocina para Mesa ${selectedTable.label}!`
@@ -330,6 +334,19 @@ export default function WaiterTerminalPage() {
       setError(err?.message || 'Error al enviar pedido a cocina');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  // Abandonar comanda tras fallo o volver a Paso 1 limpiando ítems pendientes del mesero sin bloquear
+  // y conservando siempre productos y notas de la comanda en pantalla.
+  const handleAbandonToStep1 = async () => {
+    if (isSubmitting) return;
+    const sessionToDiscard = activeSessionId;
+    setError(null);
+    setCurrentStep(1);
+    if (sessionToDiscard) {
+      setActiveSessionId(null);
+      await discardPendingWaiterCart(sessionToDiscard);
     }
   };
 
@@ -552,7 +569,8 @@ export default function WaiterTerminalPage() {
           >
             <button
               type="button"
-              onClick={() => setCurrentStep(1)}
+              disabled={isSubmitting}
+              onClick={handleAbandonToStep1}
               style={{
                 flex: 1,
                 minHeight: '44px',
@@ -562,7 +580,8 @@ export default function WaiterTerminalPage() {
                 gap: '0.5rem',
                 borderRadius: 'var(--bento-inner-radius)',
                 border: 'none',
-                cursor: 'pointer',
+                cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                opacity: isSubmitting ? 0.5 : 1,
                 fontWeight: currentStep === 1 ? 600 : 500,
                 fontSize: '0.875rem',
                 backgroundColor:
@@ -895,7 +914,8 @@ export default function WaiterTerminalPage() {
                 <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
                   <button
                     type="button"
-                    onClick={() => setCurrentStep(1)}
+                    disabled={isSubmitting}
+                    onClick={handleAbandonToStep1}
                     style={{
                       minHeight: '44px',
                       padding: '0.5rem 1rem',
@@ -905,7 +925,8 @@ export default function WaiterTerminalPage() {
                       color: 'var(--bento-text-muted)',
                       fontSize: '0.8125rem',
                       fontWeight: 500,
-                      cursor: 'pointer',
+                      cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                      opacity: isSubmitting ? 0.5 : 1,
                     }}
                   >
                     Cambiar Mesa

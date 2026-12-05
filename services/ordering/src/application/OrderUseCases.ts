@@ -6,6 +6,7 @@ import {
   CartRepository,
   ConfirmOrderUseCase,
   EventPublisher,
+  ExpectedOrderState,
   GetOrderHistoryUseCase,
   GetOrderUseCase,
   ListSessionOrdersUseCase,
@@ -24,6 +25,7 @@ import {
   ForbiddenError,
   OrderNotFoundError,
   InvalidStatusTransitionError,
+  OrderStatusConflictError,
   SessionNotOrderableError,
   ValidationError,
   OrderAlreadyTerminalError,
@@ -53,6 +55,23 @@ export class OrderUseCases {
     private readonly identitySettings?: IdentitySettingsPort
   ) {}
 
+  private async withStatusConflictRetry<T>(operation: () => Promise<T>): Promise<T> {
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await operation();
+      } catch (err: any) {
+        const isConflict =
+          err instanceof OrderStatusConflictError || err?.code === 'ORDER_STATUS_CONFLICT';
+        if (isConflict && attempt < maxAttempts) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new OrderStatusConflictError();
+  }
+
   updateOrderStatus = {
     execute: async (input: {
       tenantId: string;
@@ -68,37 +87,6 @@ export class OrderUseCases {
         }
       }
 
-      const order = await this.orderRepo.findById(input.tenantId, input.orderId);
-      if (!order) {
-        throw new OrderNotFoundError();
-      }
-
-      const hasKitchen = order.items.some((i) => (i.destination || 'kitchen') === 'kitchen');
-      const hasBar = order.items.some((i) => i.destination === 'bar');
-
-      let targetKitchenStatus = order.kitchenStatus || (hasKitchen ? order.status : undefined);
-      let targetBarStatus = order.barStatus || (hasBar ? order.status : undefined);
-
-      if (input.destination === 'kitchen') {
-        const currentDestStatus = targetKitchenStatus || 'PLACED';
-        if (!canTransition(currentDestStatus, input.status)) {
-          throw new InvalidStatusTransitionError();
-        }
-        targetKitchenStatus = input.status;
-      } else if (input.destination === 'bar') {
-        const currentDestStatus = targetBarStatus || 'PLACED';
-        if (!canTransition(currentDestStatus, input.status)) {
-          throw new InvalidStatusTransitionError();
-        }
-        targetBarStatus = input.status;
-      } else {
-        if (!canTransition(order.status, input.status)) {
-          throw new InvalidStatusTransitionError();
-        }
-        if (hasKitchen) targetKitchenStatus = input.status;
-        if (hasBar) targetBarStatus = input.status;
-      }
-
       const STATUS_RANK: Record<string, number> = {
         PLACED: 1,
         IN_KITCHEN: 2,
@@ -107,43 +95,98 @@ export class OrderUseCases {
         CANCELLED: 99,
       };
 
-      let computedGlobalStatus: OrderStatus = input.status;
-      if (input.status === 'CANCELLED') {
-        computedGlobalStatus = 'CANCELLED';
-      } else {
-        const activeStatuses: OrderStatus[] = [];
-        if (hasKitchen && targetKitchenStatus) activeStatuses.push(targetKitchenStatus);
-        if (hasBar && targetBarStatus) activeStatuses.push(targetBarStatus);
-
-        if (activeStatuses.length > 0) {
-          activeStatuses.sort((a, b) => (STATUS_RANK[a] ?? 0) - (STATUS_RANK[b] ?? 0));
-          computedGlobalStatus = activeStatuses[0];
-        } else {
-          computedGlobalStatus = input.status;
+      const { updated, previousStatus } = await this.withStatusConflictRetry(async () => {
+        const order = await this.orderRepo.findById(input.tenantId, input.orderId);
+        if (!order) {
+          throw new OrderNotFoundError();
         }
-      }
 
-      let updated: OrderDTO;
-      if (input.status === 'CANCELLED') {
-        updated = await this.orderRepo.cancel(input.tenantId, input.orderId, new Date());
-      } else {
-        updated = await this.orderRepo.updateStatus(
-          input.tenantId,
-          input.orderId,
-          computedGlobalStatus,
-          new Date(),
-          {
-            kitchenStatus: targetKitchenStatus,
-            barStatus: targetBarStatus,
+        if (order.status === 'CANCELLED' || order.status === 'DELIVERED') {
+          throw new InvalidStatusTransitionError();
+        }
+
+        const hasKitchen = order.items.some((i) => (i.destination || 'kitchen') === 'kitchen');
+        const hasBar = order.items.some((i) => i.destination === 'bar');
+
+        let targetKitchenStatus = hasKitchen ? order.kitchenStatus || order.status : undefined;
+        let targetBarStatus = hasBar ? order.barStatus || order.status : undefined;
+
+        if (input.destination === 'kitchen') {
+          if (!hasKitchen) {
+            throw new InvalidStatusTransitionError();
           }
-        );
-      }
+          const currentDestStatus = targetKitchenStatus || 'PLACED';
+          if (!canTransition(currentDestStatus, input.status)) {
+            throw new InvalidStatusTransitionError();
+          }
+          targetKitchenStatus = input.status;
+        } else if (input.destination === 'bar') {
+          if (!hasBar) {
+            throw new InvalidStatusTransitionError();
+          }
+          const currentDestStatus = targetBarStatus || 'PLACED';
+          if (!canTransition(currentDestStatus, input.status)) {
+            throw new InvalidStatusTransitionError();
+          }
+          targetBarStatus = input.status;
+        } else {
+          if (!canTransition(order.status, input.status)) {
+            throw new InvalidStatusTransitionError();
+          }
+          const targetRank = STATUS_RANK[input.status] ?? 0;
+          if (hasKitchen && targetRank > (STATUS_RANK[targetKitchenStatus || 'PLACED'] ?? 0)) {
+            targetKitchenStatus = input.status;
+          }
+          if (hasBar && targetRank > (STATUS_RANK[targetBarStatus || 'PLACED'] ?? 0)) {
+            targetBarStatus = input.status;
+          }
+        }
+
+        let computedGlobalStatus: OrderStatus = input.status;
+        if (input.status === 'CANCELLED') {
+          computedGlobalStatus = 'CANCELLED';
+        } else {
+          const activeStatuses: OrderStatus[] = [];
+          if (hasKitchen && targetKitchenStatus) activeStatuses.push(targetKitchenStatus);
+          if (hasBar && targetBarStatus) activeStatuses.push(targetBarStatus);
+
+          if (activeStatuses.length > 0) {
+            activeStatuses.sort((a, b) => (STATUS_RANK[a] ?? 0) - (STATUS_RANK[b] ?? 0));
+            computedGlobalStatus = activeStatuses[0];
+          } else {
+            computedGlobalStatus = input.status;
+          }
+        }
+
+        const expectedState: ExpectedOrderState = {
+          status: order.status,
+          kitchenStatus: order.kitchenStatus ?? null,
+          barStatus: order.barStatus ?? null,
+        };
+
+        const persisted =
+          input.status === 'CANCELLED'
+            ? await this.orderRepo.cancel(input.tenantId, input.orderId, new Date(), expectedState)
+            : await this.orderRepo.updateStatus(
+                input.tenantId,
+                input.orderId,
+                computedGlobalStatus,
+                new Date(),
+                {
+                  kitchenStatus: targetKitchenStatus,
+                  barStatus: targetBarStatus,
+                },
+                expectedState
+              );
+
+        return { updated: persisted, previousStatus: order.status };
+      });
 
       if (this.eventPublisher) {
         await this.eventPublisher.publishOrderEvent(input.tenantId, {
           type: 'order.status-changed',
           order: updated,
-          previousStatus: order.status,
+          previousStatus,
           destination: input.destination,
           occurredAt: new Date().toISOString(),
         } as any);
@@ -296,6 +339,8 @@ export class OrderUseCases {
       markOperationInFlight(operationId);
       let heartbeatTimer: NodeJS.Timeout | null = null;
       let leaseLost = false;
+      let cartReserved = false;
+      let orderSaved = false;
 
       try {
         let reservedItems: CartItemDTO[];
@@ -315,6 +360,7 @@ export class OrderUseCases {
           if (reserveResult.status === 'EMPTY') {
             throw new CartEmptyError();
           }
+          cartReserved = true;
           reservedItems = reserveResult.reservation.items;
 
           if (typeof reservationRepo.refreshReservationLease === 'function') {
@@ -403,74 +449,48 @@ export class OrderUseCases {
         };
 
         // Persistencia atómica protegida por pg_advisory_xact_lock (SOLO Postgres dentro del lock)
-        let persisted = false;
-        let savedOrder: OrderDTO;
-
-        try {
-          const persistOrderWork = async (tx?: any): Promise<OrderDTO> => {
-            if (this.paymentRepo) {
-              const payment = await (this.paymentRepo as any).findBySession(
-                input.tenantId,
-                input.sessionId,
-                tx
-              );
-              if (payment) {
-                throw new SessionNotActiveError('La sesión ya ha sido pagada');
-              }
+        const persistOrderWork = async (tx?: any): Promise<OrderDTO> => {
+          if (this.paymentRepo) {
+            const payment = await (this.paymentRepo as any).findBySession(
+              input.tenantId,
+              input.sessionId,
+              tx
+            );
+            if (payment) {
+              throw new SessionNotActiveError('La sesión ya ha sido pagada');
             }
+          }
 
-            // Fencing transaccional en Postgres dentro del lock (cero I/O externo)
-            if (hasReservationPort) {
-              const fenceRepo = this.orderRepo as any;
-              if (typeof fenceRepo.claimReservationFence === 'function') {
-                const fenceStatus = await fenceRepo.claimReservationFence(
-                  input.tenantId,
-                  input.sessionId,
-                  operationId,
-                  orderId,
-                  tx
-                );
-                if (fenceStatus !== 'COMMITTED') {
-                  leaseLost = true;
-                  throw new CartBusyError(input.sessionId);
-                }
-              }
-            }
-
-            return (this.orderRepo as any).save(input.tenantId, order, tx);
-          };
-
-          savedOrder = this.txCoordinator
-            ? await this.txCoordinator.runInSessionLock(
-                input.tenantId,
-                input.sessionId,
-                persistOrderWork
-              )
-            : await persistOrderWork();
-
-          persisted = true;
-        } catch (err) {
-          if (!persisted && hasReservationPort && !leaseLost) {
-            try {
-              if (typeof reservationRepo.releaseReservationLease === 'function') {
-                await reservationRepo.releaseReservationLease(
-                  input.tenantId,
-                  input.sessionId,
-                  operationId
-                );
-              }
-              await reservationRepo.restoreReservation(
+          // Fencing transaccional en Postgres dentro del lock (cero I/O externo)
+          if (hasReservationPort) {
+            const fenceRepo = this.orderRepo as any;
+            if (typeof fenceRepo.claimReservationFence === 'function') {
+              const fenceStatus = await fenceRepo.claimReservationFence(
                 input.tenantId,
                 input.sessionId,
                 operationId,
-                config.cartTtlSeconds
+                orderId,
+                tx
               );
-            } catch {
-              // Silently ignore secondary restore failure
+              if (fenceStatus !== 'COMMITTED') {
+                leaseLost = true;
+                throw new CartBusyError(input.sessionId);
+              }
             }
           }
-          throw err;
-        }
+
+          return (this.orderRepo as any).save(input.tenantId, order, tx);
+        };
+
+        const savedOrder = this.txCoordinator
+          ? await this.txCoordinator.runInSessionLock(
+              input.tenantId,
+              input.sessionId,
+              persistOrderWork
+            )
+          : await persistOrderWork();
+
+        orderSaved = true;
 
         // Limpiar reserva y emitir eventos solo TRAS el commit exitoso
         if (hasReservationPort) {
@@ -488,12 +508,42 @@ export class OrderUseCases {
         }
 
         return savedOrder;
+      } catch (err) {
+        if (heartbeatTimer) {
+          clearInterval(heartbeatTimer);
+          heartbeatTimer = null;
+        }
+        if (cartReserved && !orderSaved && hasReservationPort && !leaseLost) {
+          try {
+            if (typeof reservationRepo.releaseReservationLease === 'function') {
+              await reservationRepo.releaseReservationLease(
+                input.tenantId,
+                input.sessionId,
+                operationId
+              );
+            }
+            await reservationRepo.restoreReservation(
+              input.tenantId,
+              input.sessionId,
+              operationId,
+              config.cartTtlSeconds
+            );
+          } catch {
+            // Silently ignore secondary restore failure
+          }
+        }
+        throw err;
       } finally {
         if (heartbeatTimer) {
           clearInterval(heartbeatTimer);
           heartbeatTimer = null;
         }
-        if (!leaseLost && hasReservationPort && typeof reservationRepo.releaseReservationLease === 'function') {
+        if (
+          cartReserved &&
+          !leaseLost &&
+          hasReservationPort &&
+          typeof reservationRepo.releaseReservationLease === 'function'
+        ) {
           await reservationRepo
             .releaseReservationLease(input.tenantId, input.sessionId, operationId)
             .catch(() => {});
@@ -601,22 +651,37 @@ export class OrderUseCases {
 
   cancelOrder: CancelOrderUseCase = {
     execute: async (input) => {
-      const order = await this.orderRepo.findById(input.tenantId, input.orderId);
-      if (!order) {
-        throw new OrderNotFoundError();
-      }
+      const { cancelled, previousStatus } = await this.withStatusConflictRetry(async () => {
+        const order = await this.orderRepo.findById(input.tenantId, input.orderId);
+        if (!order) {
+          throw new OrderNotFoundError();
+        }
 
-      if (!canTransition(order.status, 'CANCELLED')) {
-        throw new InvalidStatusTransitionError();
-      }
+        if (!canTransition(order.status, 'CANCELLED')) {
+          throw new InvalidStatusTransitionError();
+        }
 
-      const cancelled = await this.orderRepo.cancel(input.tenantId, input.orderId, new Date());
+        const expectedState: ExpectedOrderState = {
+          status: order.status,
+          kitchenStatus: order.kitchenStatus ?? null,
+          barStatus: order.barStatus ?? null,
+        };
+
+        const persisted = await this.orderRepo.cancel(
+          input.tenantId,
+          input.orderId,
+          new Date(),
+          expectedState
+        );
+
+        return { cancelled: persisted, previousStatus: order.status };
+      });
 
       if (this.eventPublisher) {
         await this.eventPublisher.publishOrderEvent(input.tenantId, {
           type: 'order.status-changed',
           order: cancelled,
-          previousStatus: order.status,
+          previousStatus,
           occurredAt: new Date().toISOString(),
         });
       }

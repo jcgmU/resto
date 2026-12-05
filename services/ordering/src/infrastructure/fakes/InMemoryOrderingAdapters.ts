@@ -5,6 +5,7 @@ import {
   CatalogValidationPort,
   CheckoutCompletedEvent,
   EventPublisher,
+  ExpectedOrderState,
   OrderDTO,
   OrderEvent,
   OrderHistoryEventDTO,
@@ -31,7 +32,7 @@ import {
   ReservationFenceStatus,
 } from '../../application/ports/CartReservationPort';
 import { canMergeCartLines } from '../../domain/merge';
-import { CartBusyError, ValidationError } from '../../domain/errors';
+import { CartBusyError, OrderStatusConflictError, ValidationError } from '../../domain/errors';
 import { OrderingSessionPort } from '../../domain/sessionValidation';
 
 export class InMemoryCartRepository implements CartRepository, CartReservationPort {
@@ -547,10 +548,26 @@ export class InMemoryOrderRepository implements OrderRepository, OrderReservatio
     return result.map((o) => this.mapOrder(o));
   }
 
-  async cancel(tenantId: string, id: string, cancelledAt: Date): Promise<OrderDTO> {
+  private matchesExpectedState(order: OrderDTO, expectedState?: ExpectedOrderState): boolean {
+    if (!expectedState) return true;
+    if (order.status !== expectedState.status) return false;
+    if ((order.kitchenStatus ?? null) !== (expectedState.kitchenStatus ?? null)) return false;
+    if ((order.barStatus ?? null) !== (expectedState.barStatus ?? null)) return false;
+    return true;
+  }
+
+  async cancel(
+    tenantId: string,
+    id: string,
+    cancelledAt: Date,
+    expectedState?: ExpectedOrderState
+  ): Promise<OrderDTO> {
     const order = this.orders.find((o) => o.tenantId === tenantId && o.id === id);
     if (!order) {
       throw new Error(`Order ${id} not found`);
+    }
+    if (!this.matchesExpectedState(order, expectedState)) {
+      throw new OrderStatusConflictError();
     }
     const fromStatus = order.status;
     order.status = 'CANCELLED';
@@ -586,6 +603,7 @@ export class InMemoryOrderRepository implements OrderRepository, OrderReservatio
     for (const id of orderIds) {
       const order = this.orders.find((o) => o.tenantId === tenantId && o.id === id);
       if (!order) continue;
+      if (!['PLACED', 'IN_KITCHEN', 'READY'].includes(order.status)) continue;
 
       const fromStatus = order.status;
       order.status = 'CANCELLED';
@@ -624,11 +642,15 @@ export class InMemoryOrderRepository implements OrderRepository, OrderReservatio
     destMeta?: {
       kitchenStatus?: OrderStatus;
       barStatus?: OrderStatus;
-    }
+    },
+    expectedState?: ExpectedOrderState
   ): Promise<OrderDTO> {
     const order = this.orders.find((o) => o.tenantId === tenantId && o.id === id);
     if (!order) {
       throw new Error(`Order ${id} not found`);
+    }
+    if (!this.matchesExpectedState(order, expectedState)) {
+      throw new OrderStatusConflictError();
     }
     const fromStatus = order.status;
     order.status = status;

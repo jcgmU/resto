@@ -26,7 +26,8 @@ export type DomainErrorCode =
   | 'TABLE_HAS_ACTIVE_RESERVATION'
   | 'RESERVATION_NOT_FOUND'
   | 'QR_DISABLED'
-  | 'ORDERS_NOT_DELIVERED';
+  | 'ORDERS_NOT_DELIVERED'
+  | 'ORDER_STATUS_CONFLICT';
 
 export class DomainError extends Error {
   constructor(

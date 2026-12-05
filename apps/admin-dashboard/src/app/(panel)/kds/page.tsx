@@ -288,11 +288,22 @@ export default function KdsPage({ title: customTitle }: { title?: string } = {})
         applyOrdersUpdate((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
       }
     } catch (err: any) {
-      // Reversa optimista en caso de fallo del backend
+      // Reversa optimista solo si el pedido conserva exactamente el estado optimista
       applyOrdersUpdate((prev) =>
-        prev.map((o) => (o.id === orderId ? { ...o, status: previousStatus } : o))
+        prev.map((o) =>
+          o.id === orderId && o.status === nextStatus ? { ...o, status: previousStatus } : o
+        )
       );
-      setToastMessage(err?.message || 'Error al actualizar el estado del pedido');
+      const isConflict =
+        err?.status === 409 ||
+        err?.statusCode === 409 ||
+        err?.code === 'ORDER_STATUS_CONFLICT';
+      if (isConflict) {
+        setToastMessage('Este pedido ya había cambiado. Actualizamos la lista.');
+        await fetchData();
+      } else {
+        setToastMessage(err?.message || 'Error al actualizar el estado del pedido');
+      }
     } finally {
       setUpdatingOrderId(null);
     }

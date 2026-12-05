@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   BentoCard,
@@ -13,8 +13,8 @@ import {
   fetchZones,
   fetchMenu,
   staffOpenSession,
-  addWaiterCartItem,
-  confirmWaiterOrder,
+  syncAndConfirmWaiterOrder,
+  discardPendingWaiterCart,
   getAuthenticatedStaffUser,
   WaiterCategory,
   WaiterProduct,
@@ -56,6 +56,15 @@ export default function TerminalMeseroPage() {
   const [generalNotes, setGeneralNotes] = useState<string>('');
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [orderSuccessMessage, setOrderSuccessMessage] = useState<string | null>(null);
+  const successTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (successTimeoutRef.current) {
+        clearTimeout(successTimeoutRef.current);
+      }
+    };
+  }, []);
 
   // Cambio de mesa (R12)
   const [movingSession, setMovingSession] = useState<{
@@ -266,6 +275,13 @@ export default function TerminalMeseroPage() {
 
   // Manejo de carrito para toma de comanda
   const handleStartOrder = (t: TableDTO) => {
+    if (successTimeoutRef.current) {
+      clearTimeout(successTimeoutRef.current);
+      successTimeoutRef.current = null;
+    }
+    if (activeSessionId && !orderSuccessMessage) {
+      void discardPendingWaiterCart(activeSessionId);
+    }
     setOrderTargetTable(t);
     const session = activeSessions.find(
       (s) => (s.tableId === t.tableId || s.tableId === (t as any).id) && s.status === 'active'
@@ -274,6 +290,26 @@ export default function TerminalMeseroPage() {
     setCart([]);
     setGeneralNotes('');
     setOrderSuccessMessage(null);
+    setError(null);
+  };
+
+  const handleCloseOrderModal = async () => {
+    if (isSubmittingOrder) return;
+    if (successTimeoutRef.current) {
+      clearTimeout(successTimeoutRef.current);
+      successTimeoutRef.current = null;
+    }
+    const sessionToDiscard = activeSessionId;
+    const shouldDiscard = Boolean(sessionToDiscard && !orderSuccessMessage);
+    setOrderTargetTable(null);
+    setActiveSessionId(null);
+    setCart([]);
+    setGeneralNotes('');
+    setOrderSuccessMessage(null);
+    setError(null);
+    if (shouldDiscard && sessionToDiscard) {
+      await discardPendingWaiterCart(sessionToDiscard);
+    }
   };
 
   const handleAddProduct = (prod: WaiterProduct) => {
@@ -305,32 +341,43 @@ export default function TerminalMeseroPage() {
       if (!sessionId) {
         const res = await staffOpenSession(orderTargetTable.tableId);
         const sessionObj = (res as any)?.session || res;
-        sessionId = sessionObj?.sessionId || sessionObj?.id;
+        sessionId =
+          sessionObj?.sessionId || sessionObj?.id || (res as any)?.sessionId || (res as any)?.id;
+        if (!sessionId) {
+          throw new Error('No se pudo obtener el identificador de sesión para la mesa');
+        }
         setActiveSessionId(sessionId);
       }
 
       const realStaffUser = getAuthenticatedStaffUser();
 
-      for (const item of cart) {
-        await addWaiterCartItem(sessionId!, {
+      await syncAndConfirmWaiterOrder(
+        sessionId,
+        cart.map((item) => ({
           productId: item.productId,
           quantity: item.quantity,
           notes: item.notes,
           productName: item.name,
           unitPrice: item.price,
           addedBy: realStaffUser,
-        });
-      }
-
-      await confirmWaiterOrder(sessionId!, {
-        tableId: orderTargetTable.tableId,
-        notes: generalNotes,
-      });
+        })),
+        {
+          tableId: orderTargetTable.tableId,
+          notes: generalNotes,
+        },
+        { addedBy: realStaffUser }
+      );
 
       setOrderSuccessMessage(`¡Comanda enviada a cocina para Mesa ${orderTargetTable.label}!`);
-      setTimeout(() => {
+      setActiveSessionId(null);
+      if (successTimeoutRef.current) {
+        clearTimeout(successTimeoutRef.current);
+      }
+      successTimeoutRef.current = setTimeout(() => {
         setOrderTargetTable(null);
         setCart([]);
+        setGeneralNotes('');
+        setOrderSuccessMessage(null);
         loadData();
       }, 1500);
     } catch (err: any) {
@@ -480,12 +527,15 @@ export default function TerminalMeseroPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setOrderTargetTable(null)}
+                aria-label="Cancelar"
+                disabled={isSubmittingOrder}
+                onClick={handleCloseOrderModal}
                 style={{
                   background: 'none',
                   border: 'none',
                   fontSize: '1.25rem',
-                  cursor: 'pointer',
+                  cursor: isSubmittingOrder ? 'not-allowed' : 'pointer',
+                  opacity: isSubmittingOrder ? 0.5 : 1,
                   color: 'var(--bento-text-muted)',
                 }}
               >
