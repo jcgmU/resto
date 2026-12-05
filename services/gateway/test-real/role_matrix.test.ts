@@ -782,7 +782,7 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
   });
 
   describe('Session Matrix (zones, tables, qr, sessions, reservations)', () => {
-    it.each(ALL_ROLES)('GET /v1/zones y GET /v1/tables: permitido solo A, M, S, W, C', async (role) => {
+    it.each(ALL_ROLES)('GET /v1/zones, GET /v1/tables y GET /v1/sessions respetan matriz (MONITOR solo /v1/tables proyectado)', async (role) => {
       const zRes = await gwRequest('get', '/v1/zones', role);
       const tRes = await gwRequest('get', '/v1/tables', role);
       const sRes = await gwRequest('get', '/v1/sessions', role);
@@ -791,6 +791,15 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
         expect(zRes.status).toBe(200);
         expect(tRes.status).toBe(200);
         expect(sRes.status).toBe(200);
+      } else if (role === 'MONITOR') {
+        expect(zRes.status).toBe(403);
+        expect(sRes.status).toBe(403);
+        expect(tRes.status).toBe(200);
+        expect(Array.isArray(tRes.body)).toBe(true);
+        expect(tRes.body.length).toBeGreaterThan(0);
+        for (const item of tRes.body) {
+          expect(Object.keys(item).sort()).toEqual(['label', 'tableId']);
+        }
       } else {
         expect(zRes.status).toBe(403);
         expect(tRes.status).toBe(403);

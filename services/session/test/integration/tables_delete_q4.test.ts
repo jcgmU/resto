@@ -206,7 +206,7 @@ describe('Q4 Delete Rules (409 billRequested & active reservation) + Matrix Role
     expect(LUA_SOFT_DELETE_MANY).toContain('tenantId');
   });
 
-  test('Roles matrix: GET /tables denies MONITOR (403); move denies CASHIER (403)', async () => {
+  test('Roles matrix: GET /tables allows MONITOR with minimal projection; move denies CASHIER (403)', async () => {
     const { app, tableRepo } = createApp();
 
     const t1 = await request(app)
@@ -224,7 +224,11 @@ describe('Q4 Delete Rules (409 billRequested & active reservation) + Matrix Role
       .get('/tables')
       .set('x-tenant-id', tenantId)
       .set('x-user-role', 'MONITOR');
-    expect(monitorGet.status).toBe(403);
+    expect(monitorGet.status).toBe(200);
+    expect(monitorGet.body).toEqual([
+      { tableId: t1.body.tableId, label: 'M1' },
+      { tableId: t2.body.tableId, label: 'M2' },
+    ]);
 
     const cashierGet = await request(app)
       .get('/tables')

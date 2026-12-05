@@ -211,14 +211,20 @@ export function createTablesRouter(deps: {
     }
   );
 
-  // GET /tables -> staff (ADMIN, MANAGER, STAFF, WAITER, CASHIER — sin MONITOR)
+  // GET /tables -> staff (ADMIN, MANAGER, STAFF, WAITER, CASHIER; MONITOR recibe proyección mínima { tableId, label })
   router.get(
     '/',
-    requireStaffRole(['staff', 'manager', 'admin', 'waiter', 'cashier']),
+    requireStaffRole(['staff', 'manager', 'admin', 'waiter', 'cashier', 'monitor']),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const tenantId = req.headers['x-tenant-id'] as string;
         const list = await tableRepo.listByTenant(tenantId);
+        if (res.locals.staffRole === 'monitor') {
+          const minimal = list
+            .filter((t) => deriveLifecycle(t.lifecycle ?? t.status) !== 'deleted')
+            .map((t) => ({ tableId: t.tableId, label: t.label }));
+          return res.status(200).json(minimal);
+        }
         const enriched = await enrichTables(tenantId, list);
         res.status(200).json(enriched);
       } catch (err) {

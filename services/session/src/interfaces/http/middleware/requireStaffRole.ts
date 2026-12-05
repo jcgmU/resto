@@ -29,6 +29,7 @@ export function requireStaffRole(allowedRoles: string[] = ['staff', 'manager', '
       });
     }
 
+    res.locals.staffRole = role;
     next();
   };
 }
