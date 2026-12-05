@@ -616,6 +616,16 @@ describe('V18 Zonas, Capacidad de Mesas, Reservas y Eliminación Protegida (Cont
     });
 
     test('Estado visual: mesa con reserva active para hoy se refleja como RESERVED en GET /tables', async () => {
+      const fixedApp = createSessionApp({
+        redis,
+        tableRepo,
+        sessionRepo,
+        zoneRepo,
+        reservationRepo,
+        now: () => new Date('2026-06-15T20:00:00.000Z'), // 15:00 America/Bogota
+        restaurantTimezone: 'America/Bogota',
+      });
+
       const table = await tableRepo.save(tenantId, {
         tableId: 'tb-visual-test',
         tenantId,
@@ -627,16 +637,16 @@ describe('V18 Zonas, Capacidad de Mesas, Reservas y Eliminación Protegida (Cont
       });
 
       // Inicialmente en GET /tables se ve AVAILABLE
-      const getInitial = await internalRequest(app)
+      const getInitial = await internalRequest(fixedApp)
         .get('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'staff');
       const tableInitial = getInitial.body.find((t: any) => t.tableId === table.tableId);
       expect(tableInitial.status).toBe('AVAILABLE');
 
-      // Crear reserva active para HOY (dentro de 4 horas)
-      const todayReservation = new Date(Date.now() + 4 * 3600 * 1000).toISOString();
-      const resCreate = await internalRequest(app)
+      // Crear reserva active para HOY en America/Bogota (20:00 Bogota = 2026-06-16T01:00:00.000Z)
+      const todayReservation = '2026-06-16T01:00:00.000Z';
+      const resCreate = await internalRequest(fixedApp)
         .post('/reservations')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'staff')
@@ -650,7 +660,7 @@ describe('V18 Zonas, Capacidad de Mesas, Reservas y Eliminación Protegida (Cont
       const resId = resCreate.body.id;
 
       // En GET /tables ahora se debe reflejar como RESERVED
-      const getAfterRes = await internalRequest(app)
+      const getAfterRes = await internalRequest(fixedApp)
         .get('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'staff');
@@ -658,12 +668,12 @@ describe('V18 Zonas, Capacidad de Mesas, Reservas y Eliminación Protegida (Cont
       expect(tableAfterRes.status).toBe('RESERVED');
 
       // Cancelar la reserva -> debe volver a reflejarse AVAILABLE
-      await internalRequest(app)
+      await internalRequest(fixedApp)
         .patch(`/reservations/${resId}/cancel`)
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'staff');
 
-      const getAfterCancel = await internalRequest(app)
+      const getAfterCancel = await internalRequest(fixedApp)
         .get('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'staff');
@@ -773,6 +783,16 @@ describe('V18 Zonas, Capacidad de Mesas, Reservas y Eliminación Protegida (Cont
     });
 
     test('Prioridad de estados en GET /tables: disabled > occupied (sesión viva) > reserved (reserva active hoy) > available; RESERVED NO pisa OCCUPIED', async () => {
+      const fixedApp = createSessionApp({
+        redis,
+        tableRepo,
+        sessionRepo,
+        zoneRepo,
+        reservationRepo,
+        now: () => new Date('2026-06-15T20:00:00.000Z'), // 15:00 America/Bogota
+        restaurantTimezone: 'America/Bogota',
+      });
+
       const z = await zoneRepo.save(tenantId, {
         id: `zone-prio-${Date.now()}`,
         tenantId,
@@ -780,7 +800,7 @@ describe('V18 Zonas, Capacidad de Mesas, Reservas y Eliminación Protegida (Cont
         sortOrder: 1,
       });
 
-      const tableRes = await internalRequest(app)
+      const tableRes = await internalRequest(fixedApp)
         .post('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
@@ -789,15 +809,15 @@ describe('V18 Zonas, Capacidad de Mesas, Reservas y Eliminación Protegida (Cont
       const tableWithQr = await tableRepo.findById(tenantId, tableId);
 
       // 1. Abrir sesión viva -> mesa pasa a ocupada
-      const openRes = await internalRequest(app)
+      const openRes = await internalRequest(fixedApp)
         .post('/sessions/open')
         .send({ tenantId, tableId, qrKey: tableWithQr!.qrKey });
       expect(openRes.status).toBe(200);
       const sessionId = openRes.body.session.sessionId;
 
-      // 2. Crear reserva active para HOY en la misma mesa
-      const todayReservation = new Date(Date.now() + 3 * 3600 * 1000).toISOString();
-      await internalRequest(app)
+      // 2. Crear reserva active para HOY en America/Bogota (20:00 Bogota = 2026-06-16T01:00:00.000Z)
+      const todayReservation = '2026-06-16T01:00:00.000Z';
+      await internalRequest(fixedApp)
         .post('/reservations')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'staff')
@@ -810,7 +830,7 @@ describe('V18 Zonas, Capacidad de Mesas, Reservas y Eliminación Protegida (Cont
         });
 
       // 3. GET /tables: con sesión viva y reserva hoy -> DEBE ser OCCUPIED (RESERVED ya NO pisa OCCUPIED)
-      const getTablesOcc = await internalRequest(app)
+      const getTablesOcc = await internalRequest(fixedApp)
         .get('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'staff');
@@ -819,13 +839,13 @@ describe('V18 Zonas, Capacidad de Mesas, Reservas y Eliminación Protegida (Cont
       expect(tableOcc.status).toBe('OCCUPIED');
 
       // 4. Si la mesa se marca como DISABLED, disabled tiene máxima prioridad sobre occupied y reserved
-      await internalRequest(app)
+      await internalRequest(fixedApp)
         .patch(`/tables/${tableId}`)
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
         .send({ status: 'DISABLED' });
 
-      const getTablesDis = await internalRequest(app)
+      const getTablesDis = await internalRequest(fixedApp)
         .get('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'staff');
@@ -833,14 +853,14 @@ describe('V18 Zonas, Capacidad de Mesas, Reservas y Eliminación Protegida (Cont
       expect(tableDis.status).toBe('DISABLED');
 
       // Restaurar status AVAILABLE
-      await internalRequest(app)
+      await internalRequest(fixedApp)
         .patch(`/tables/${tableId}`)
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'admin')
         .send({ status: 'AVAILABLE' });
 
       // Sigue teniendo sesión viva -> vuelve a OCCUPIED
-      const getTablesOccAgain = await internalRequest(app)
+      const getTablesOccAgain = await internalRequest(fixedApp)
         .get('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'staff');
@@ -848,12 +868,12 @@ describe('V18 Zonas, Capacidad de Mesas, Reservas y Eliminación Protegida (Cont
       expect(tableOccAgain.status).toBe('OCCUPIED');
 
       // 5. Cerrar la sesión -> ahora ya no tiene sesión viva, pero conserva la reserva active de hoy -> RESERVED
-      await internalRequest(app)
+      await internalRequest(fixedApp)
         .patch(`/sessions/${sessionId}/close`)
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'staff');
 
-      const getTablesRes = await internalRequest(app)
+      const getTablesRes = await internalRequest(fixedApp)
         .get('/tables')
         .set('x-tenant-id', tenantId)
         .set('x-user-role', 'staff');

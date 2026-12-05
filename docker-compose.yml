@@ -91,6 +91,7 @@ services:
       SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-3600}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required - define it in your environment or .env - see README.md}
       PWA_BASE_URL: ${PWA_BASE_URL:-http://localhost:3001}
+      RESTAURANT_TIMEZONE: ${RESTAURANT_TIMEZONE:-America/Bogota}
       IDENTITY_INTERNAL_URL: http://identity:4001
       ORDERING_INTERNAL_URL: http://ordering:4004
     depends_on:

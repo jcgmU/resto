@@ -1,9 +1,14 @@
 import Redis from 'ioredis';
 import { ReservationRepository, ReservationDTO, ReservationStatus } from '@packages/shared-types';
 import { RedisKeys } from './keys';
+import { config } from '../../config';
+import { toRestaurantDateKey } from '../../domain/restaurantTime';
 
 export class RedisReservationRepository implements ReservationRepository {
-  constructor(private readonly redis: Redis) {}
+  constructor(
+    private readonly redis: Redis,
+    private readonly timeZone: string = config.RESTAURANT_TIMEZONE
+  ) {}
 
   async save(tenantId: string, reservation: ReservationDTO): Promise<ReservationDTO> {
     const key = RedisKeys.reservation(reservation.id);
@@ -76,7 +81,7 @@ export class RedisReservationRepository implements ReservationRepository {
       if (!err && raw && (raw as Record<string, string>).id && (raw as Record<string, string>).tenantId === tenantId) {
         const item = raw as Record<string, string>;
         if (filter?.status && item.status !== filter.status) continue;
-        if (filter?.date && !item.reservedFor.startsWith(filter.date)) continue;
+        if (filter?.date && toRestaurantDateKey(item.reservedFor, this.timeZone) !== filter.date) continue;
         if (filter?.tableId && item.tableId !== filter.tableId) continue;
 
         reservations.push({

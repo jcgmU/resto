@@ -62,6 +62,8 @@ export interface SessionAppDeps {
   orderingServiceCall?: OrderingServiceCallPort;
   eventPublisher?: SessionEventPublisherPort;
   redis?: Redis;
+  now?: () => Date;
+  restaurantTimezone?: string;
 }
 
 let defaultRedisClient: Redis | null = null;
@@ -106,6 +108,9 @@ export function createSessionApp(deps?: SessionAppDeps): express.Application {
 
   app.use(internalAuthMiddleware);
 
+  const restaurantTimezone = deps?.restaurantTimezone ?? config.RESTAURANT_TIMEZONE;
+  const now = deps?.now;
+
   const tableRepo: TableRepository =
     deps?.tableRepo || (redis ? new RedisTableRepository(redis) : new InMemoryTableRepository());
   const sessionRepo: TableSessionRepository =
@@ -113,7 +118,10 @@ export function createSessionApp(deps?: SessionAppDeps): express.Application {
   const zoneRepo: ZoneRepository =
     deps?.zoneRepo || (redis ? new RedisZoneRepository(redis) : new InMemoryZoneRepository());
   const reservationRepo: ReservationRepository =
-    deps?.reservationRepo || (redis ? new RedisReservationRepository(redis) : new InMemoryReservationRepository());
+    deps?.reservationRepo ||
+    (redis
+      ? new RedisReservationRepository(redis, restaurantTimezone)
+      : new InMemoryReservationRepository(restaurantTimezone));
 
   if (tableRepo instanceof InMemoryTableRepository) {
     tableRepo.setSessionRepository(sessionRepo);
@@ -214,6 +222,8 @@ export function createSessionApp(deps?: SessionAppDeps): express.Application {
       sessionRepo,
       zoneRepo,
       reservationRepo,
+      now,
+      restaurantTimezone,
     })
   );
 
