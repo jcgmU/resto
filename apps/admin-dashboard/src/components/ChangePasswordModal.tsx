@@ -1,7 +1,6 @@
 "use client";
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Button } from '@packages/ui-components';
 import { Modal } from '@packages/ui-components/modal';
 import { changePassword } from '../lib/api/team';
 import { logout } from '../lib/auth';
@@ -52,6 +51,20 @@ const successMessageStyle: React.CSSProperties = {
   fontFamily: 'var(--bento-font-body)',
 };
 
+const reenterButtonStyle: React.CSSProperties = {
+  minHeight: 'var(--bento-touch-target)',
+  padding: '0 20px',
+  border: 'none',
+  borderRadius: 'var(--bento-pill-radius)',
+  fontFamily: 'var(--bento-font-body)',
+  fontSize: '0.875rem',
+  fontWeight: 600,
+  whiteSpace: 'nowrap',
+  cursor: 'pointer',
+  backgroundColor: 'var(--bento-primary)',
+  color: 'var(--bento-card-bg-solid)',
+};
+
 export function ChangePasswordModal({ open, onClose, onReenter }: ChangePasswordModalProps) {
   const router = useRouter();
   const baseId = useId();
@@ -64,6 +77,7 @@ export function ChangePasswordModal({ open, onClose, onReenter }: ChangePassword
   const [succeeded, setSucceeded] = useState(false);
 
   const submittingRef = useRef(false);
+  const reenterButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const resetForm = () => {
     setCurrentPassword('');
@@ -80,6 +94,12 @@ export function ChangePasswordModal({ open, onClose, onReenter }: ChangePassword
       resetForm();
     }
   }, [open]);
+
+  useEffect(() => {
+    if (open && succeeded) {
+      reenterButtonRef.current?.focus();
+    }
+  }, [open, succeeded]);
 
   const handleReenter = () => {
     if (onReenter) {
@@ -159,14 +179,21 @@ export function ChangePasswordModal({ open, onClose, onReenter }: ChangePassword
       cancelLabel="Cancelar"
       footer={
         succeeded ? (
-          <Button variant="primary" onClick={handleReenter}>
+          <button
+            ref={reenterButtonRef}
+            type="button"
+            data-component="button"
+            data-variant="primary"
+            onClick={handleReenter}
+            style={reenterButtonStyle}
+          >
             Entrar de nuevo
-          </Button>
+          </button>
         ) : undefined
       }
     >
       {succeeded ? (
-        <p style={successMessageStyle}>
+        <p role="status" style={successMessageStyle}>
           Contraseña actualizada. Vuelve a entrar con la nueva.
         </p>
       ) : (

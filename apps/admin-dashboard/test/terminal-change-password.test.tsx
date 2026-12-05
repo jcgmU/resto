@@ -346,4 +346,27 @@ describe('U3: Cambio de contraseña desde TerminalShell (Test C)', () => {
     expect(within(reopenedDialog).getByLabelText(/^nueva contraseña/i)).toHaveValue('');
     expect(within(reopenedDialog).getByLabelText(/confirmar nueva contraseña/i)).toHaveValue('');
   });
+
+  test('Test F: tras éxito anuncia el mensaje con role="status" y mueve el foco al botón "Entrar de nuevo"', async () => {
+    setupSession('WAITER', '/terminal-mesero');
+
+    render(
+      <TerminalShell>
+        <div>Contenido mesero</div>
+      </TerminalShell>,
+    );
+
+    await screen.findByText('Contenido mesero');
+    fireEvent.click(screen.getByRole('button', { name: /cambiar contraseña/i }));
+    fillPasswordForm('Actual123!', 'NuevaClave99!', 'NuevaClave99!');
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: /actualizar contraseña/i }),
+    );
+
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('Contraseña actualizada. Vuelve a entrar con la nueva.');
+
+    const reloginBtn = screen.getByRole('button', { name: 'Entrar de nuevo' });
+    expect(reloginBtn).toHaveFocus();
+  });
 });
