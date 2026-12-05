@@ -7,10 +7,10 @@ import {
   BentoCard,
   TabsPill,
   StatusChip,
-  Modal,
   ModalConfirm,
   Toast,
 } from '@packages/ui-components';
+import { Modal } from '@packages/ui-components/modal';
 import type { InvoiceMode, MonitorKind, OperatingMode } from '@packages/shared-types';
 import { ApiClient } from '../../../lib/api';
 import { getUserRole, type UserRole } from '../../../lib/auth';

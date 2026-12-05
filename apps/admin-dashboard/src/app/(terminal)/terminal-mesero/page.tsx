@@ -4,11 +4,11 @@ import { useRouter } from 'next/navigation';
 import {
   BentoCard,
   Button,
-  Modal,
   StatusChip,
   TabsPill,
   SlaDot,
 } from '@packages/ui-components';
+import { Modal } from '@packages/ui-components/modal';
 import { formatCOP, TableDTO, ZoneDTO, ServiceCallDTO, OrderDTO } from '@packages/shared-types';
 import {
   fetchTables,

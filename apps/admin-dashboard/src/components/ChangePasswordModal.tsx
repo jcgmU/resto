@@ -1,7 +1,8 @@
 "use client";
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Button, Modal } from '@packages/ui-components';
+import { Button } from '@packages/ui-components';
+import { Modal } from '@packages/ui-components/modal';
 import { changePassword } from '../lib/api/team';
 import { logout } from '../lib/auth';
 

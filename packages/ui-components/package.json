@@ -9,6 +9,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./modal": {
+      "types": "./dist/modal.d.ts",
+      "default": "./dist/modal.js"
+    },
     "./bento": {
       "types": "./dist/bento/index.d.ts",
       "default": "./dist/bento/index.js"
@@ -19,6 +23,13 @@
     },
     "./bento.css": "./src/bento/bento.css",
     "./src/bento/bento.css": "./src/bento/bento.css"
+  },
+  "typesVersions": {
+    "*": {
+      "modal": ["./dist/modal.d.ts"],
+      "bento": ["./dist/bento/index.d.ts"],
+      "bento/tokens": ["./dist/bento/tokens.d.ts"]
+    }
   },
   "scripts": {
     "build": "tsc",

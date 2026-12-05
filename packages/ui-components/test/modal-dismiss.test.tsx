@@ -1,7 +1,8 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { Button, Modal } from '../src';
+import { Button } from '../src';
+import { Modal } from '../src/modal';
 import { shouldDismissSheet } from '../src/kit/BottomSheet';
 
 const originalMatchMedia = window.matchMedia;
