@@ -41,6 +41,11 @@
   --bento-note-general-bg: #fdf6e7;
   --bento-note-general-border: rgba(138, 107, 50, 0.2);
   --bento-panel-bg: rgba(224, 227, 229, 0.5);
+  --bento-field-bg: var(--bento-panel-bg);
+  --bento-field-border: color-mix(in srgb, var(--bento-text-muted) 40%, transparent);
+  --bento-modal-scrim: rgba(208, 211, 214, 0.55);
+  --bento-modal-panel-bg: rgba(224, 227, 229, 0.78);
+  --bento-modal-radius: 2.5rem;
   --bento-overlay-dark: rgba(34, 34, 34, 0.95);
   --bento-subtle: rgba(0, 0, 0, 0.03);
   --bento-danger-text: #a05a5a;
@@ -192,4 +197,111 @@ h1, h2, h3, h4, h5, h6 {
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   opacity: 0.8;
+}
+
+/* Modal: panel esmerilado sobre fondo desenfocado */
+.bento-modal__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--bento-spacing-md);
+  background: var(--bento-modal-scrim);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.bento-modal__panel {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 40px 40px 36px;
+  background: var(--bento-modal-panel-bg);
+  backdrop-filter: blur(24px) saturate(1.1);
+  -webkit-backdrop-filter: blur(24px) saturate(1.1);
+  border: 1px solid var(--bento-border);
+  border-radius: var(--bento-modal-radius);
+  box-shadow: var(--bento-card-shadow);
+  color: var(--bento-text-strong);
+  font-family: var(--bento-font-body);
+}
+
+.bento-modal__backdrop--sheet {
+  align-items: flex-end;
+  padding: 0;
+}
+
+.bento-modal__backdrop--nonmodal {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  justify-content: flex-end;
+}
+
+.bento-modal__backdrop--sheet .bento-modal__panel {
+  max-width: none;
+  max-height: 90dvh;
+  border-radius: var(--bento-modal-radius) var(--bento-modal-radius) 0 0;
+  touch-action: pan-y;
+}
+
+.bento-modal__title {
+  margin: 0;
+  font-family: var(--bento-font-heading);
+  font-size: 1.875rem;
+  font-weight: 300;
+  line-height: 1.2;
+  color: var(--bento-text-strong);
+}
+
+.bento-modal__panel label {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--bento-text-secondary);
+}
+
+.bento-modal__panel input:not([type="checkbox"]):not([type="radio"]),
+.bento-modal__panel textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 20px;
+  border: 1px solid var(--bento-field-border);
+  border-radius: var(--bento-pill-radius);
+  background: var(--bento-field-bg);
+  color: var(--bento-text-strong);
+  font-family: var(--bento-font-body);
+  font-size: 1rem;
+}
+
+.bento-modal__panel select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 20px;
+  border: 1px solid var(--bento-field-border);
+  border-radius: var(--bento-pill-radius);
+  background: var(--bento-field-bg);
+  color: var(--bento-text-strong);
+  font-family: var(--bento-font-body);
+  font-size: 1rem;
+}
+
+.bento-modal__footer {
+  display: flex;
+  gap: var(--bento-spacing-md);
+  margin-top: var(--bento-spacing-sm);
+}
+
+.bento-modal__footer > * {
+  flex: 1;
+}
+
+[data-component="button"]:focus-visible {
+  outline: var(--bento-focus-ring);
+  outline-offset: 2px;
 }
