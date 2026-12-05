@@ -4,6 +4,31 @@ dotenv.config();
 
 export { requireJwtSecret };
 
+export const DEFAULT_RESTAURANT_TIMEZONE = 'America/Bogota';
+
+export function resolveRestaurantTimezone(rawValue: string | undefined): string {
+  if (rawValue === undefined) {
+    return DEFAULT_RESTAURANT_TIMEZONE;
+  }
+
+  const timeZone = rawValue.trim();
+  if (!timeZone) {
+    throw new Error(
+      `Invalid RESTAURANT_TIMEZONE: value cannot be empty. Provide a valid IANA timezone (default: ${DEFAULT_RESTAURANT_TIMEZONE}).`
+    );
+  }
+
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone });
+  } catch {
+    throw new Error(
+      `Invalid RESTAURANT_TIMEZONE: "${timeZone}" is not a valid IANA timezone (default: ${DEFAULT_RESTAURANT_TIMEZONE}).`
+    );
+  }
+
+  return timeZone;
+}
+
 export const config = {
   port: parseInt(process.env.ORDERING_PORT || '4004', 10),
   databaseUrl:
@@ -22,4 +47,5 @@ export const config = {
     process.env.IDENTITY_URL ||
     'http://localhost:4001',
   jwtSecret: requireJwtSecret(),
+  restaurantTimezone: resolveRestaurantTimezone(process.env.RESTAURANT_TIMEZONE),
 };

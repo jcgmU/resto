@@ -10,7 +10,6 @@ import {
   ErrorState,
   KpiDelta,
   FeatureGuard,
-  Proximamente,
   getTableDisplayName,
   formatOrderNumber,
 } from '@packages/ui-components';
@@ -58,6 +57,7 @@ import { CreateTablesBatchModal } from '../../../components/mesas/CreateTablesBa
 import { EditTableModal } from '../../../components/mesas/EditTableModal';
 import { BatchEditModal } from '../../../components/mesas/BatchEditModal';
 import { DeleteTablesDialog } from '../../../components/mesas/DeleteTablesDialog';
+import { SalesSummary } from '../../../components/SalesSummary';
 import { QrModal } from '../../../components/mesas/QrModal';
 
 const FOCUSABLE_SELECTOR =
@@ -1360,14 +1360,7 @@ export default function DashboardPage() {
           flag="analytics"
           fallback={null}
         >
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '24px', marginTop: '24px' }}>
-            <BentoCard style={{ backgroundColor: 'var(--bento-card-bg-solid)', padding: '24px', minHeight: '140px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Proximamente featureName="Ventas del Día" />
-            </BentoCard>
-            <BentoCard style={{ backgroundColor: 'var(--bento-card-bg-solid)', padding: '24px', minHeight: '140px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Proximamente featureName="Ticket Promedio" />
-            </BentoCard>
-          </div>
+          <SalesSummary />
         </FeatureGuard>
       </section>
 

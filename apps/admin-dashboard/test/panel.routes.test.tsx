@@ -199,8 +199,16 @@ describe('U10/U12: Rutas del panel en Suite (Dashboard, Ajustes, Pagos, Menú, K
       expect(screen.queryByText(/2\.847\.500/)).not.toBeInTheDocument();
     });
 
-    test('6. Flag "analytics" ON: muestra Próximamente para Ventas del Día y Ticket Promedio sin datos inventados', async () => {
-      setupEmptyDashboardMock();
+    test('6. Flag "analytics" ON: muestra Ventas del Día y Ticket Promedio con el reporte real', async () => {
+      ApiClient.request = jest.fn().mockImplementation(async (url: string) => {
+        if (url === '/v1/reports/sales/today') {
+          return { total: '10000.00', tickets: 1, averageTicket: '10000.00' };
+        }
+        if (url.includes('/v1/tenant/settings')) {
+          return { operatingMode: 'hybrid', estimatedPrepMinutes: 18 };
+        }
+        return [];
+      });
 
       renderWithFlags(<DashboardPage />, { analytics: true });
 
@@ -208,10 +216,9 @@ describe('U10/U12: Rutas del panel en Suite (Dashboard, Ajustes, Pagos, Menú, K
         expect(screen.getByText('Mesas Activas')).toBeInTheDocument();
       });
 
-      const placeholders = screen.getAllByTestId('proximamente');
-      expect(placeholders.length).toBe(2);
-      expect(screen.getByText(/Ventas del Día/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Ventas del Día/i)).toBeInTheDocument();
       expect(screen.getByText(/Ticket Promedio/i)).toBeInTheDocument();
+      expect(screen.queryByTestId('proximamente')).not.toBeInTheDocument();
       expect(screen.queryByText(/2\.847\.500/)).not.toBeInTheDocument();
     });
   });

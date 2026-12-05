@@ -6,10 +6,14 @@ import { createCartRouter } from './interfaces/http/cart.routes';
 import { createOrdersRouter } from './interfaces/http/orders.routes';
 import { createServiceCallsRouter } from './interfaces/http/serviceCalls.routes';
 import { createCheckoutRouter } from './interfaces/http/checkout.routes';
+import { createReportsRouter } from './interfaces/http/reports.routes';
 import { CartUseCases } from './application/CartUseCases';
 import { OrderUseCases } from './application/OrderUseCases';
 import { ServiceCallUseCases } from './application/ServiceCallUseCases';
 import { CheckoutUseCases } from './application/CheckoutUseCases';
+import { GetTodaySales } from './application/GetTodaySales';
+import { SalesReportPort } from './application/ports/SalesReportPort';
+import { PrismaSalesReportRepository } from './infrastructure/prisma/PrismaSalesReportRepository';
 import { TransactionCoordinator } from './application/ports/TransactionCoordinator';
 import { PrismaTransactionCoordinator } from './infrastructure/persistence/PrismaTransactionCoordinator';
 import { InMemoryTransactionCoordinator } from './infrastructure/fakes/InMemoryTransactionCoordinator';
@@ -53,6 +57,8 @@ export interface AppDependencies {
   prisma?: PrismaClient;
   redis?: Redis;
   txCoordinator?: TransactionCoordinator;
+  salesReportRepo?: SalesReportPort;
+  restaurantTimezone?: string;
 }
 
 let prismaClient: PrismaClient | null = null;
@@ -181,6 +187,11 @@ export function createOrderingApp(deps?: AppDependencies): Express {
       invoiceProvider,
     }
   );
+  const salesReportRepo = deps?.salesReportRepo || new PrismaSalesReportRepository(prisma!);
+  const getTodaySales = new GetTodaySales(
+    salesReportRepo,
+    deps?.restaurantTimezone ?? config.restaurantTimezone
+  );
 
   // Protected routes require Gateway headers
   app.use(requireGatewayIdentity);
@@ -189,6 +200,7 @@ export function createOrderingApp(deps?: AppDependencies): Express {
   app.use('/orders', createOrdersRouter(orderUseCases));
   app.use('/service-calls', createServiceCallsRouter(serviceCallUseCases));
   app.use('/checkout', createCheckoutRouter(checkoutUseCases));
+  app.use('/reports', createReportsRouter(getTodaySales));
 
   app.use(errorHandler);
 
