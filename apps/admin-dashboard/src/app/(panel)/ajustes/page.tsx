@@ -7,6 +7,7 @@ import {
   BentoCard,
   TabsPill,
   StatusChip,
+  Modal,
   ModalConfirm,
   Toast,
 } from '@packages/ui-components';
@@ -107,19 +108,6 @@ const primaryButtonStyle: React.CSSProperties = {
   cursor: 'pointer',
 };
 
-const secondaryButtonStyle: React.CSSProperties = {
-  minHeight: 'var(--bento-touch-target)',
-  padding: '0 16px',
-  backgroundColor: 'transparent',
-  color: 'var(--bento-text)',
-  border: '1px solid var(--bento-border)',
-  borderRadius: 'var(--bento-pill-radius)',
-  fontFamily: 'var(--bento-font-body)',
-  fontWeight: 600,
-  fontSize: '0.875rem',
-  cursor: 'pointer',
-};
-
 const actionButtonStyle: React.CSSProperties = {
   minHeight: 'var(--bento-touch-target)',
   padding: '0 12px',
@@ -131,30 +119,6 @@ const actionButtonStyle: React.CSSProperties = {
   fontSize: '0.75rem',
   fontWeight: 600,
   cursor: 'pointer',
-};
-
-const modalBackdropStyle: React.CSSProperties = {
-  position: 'fixed',
-  inset: 0,
-  backgroundColor: 'color-mix(in srgb, var(--bento-page-bg) 70%, transparent)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  zIndex: 1000,
-  padding: '16px',
-};
-
-const modalCardStyle: React.CSSProperties = {
-  backgroundColor: 'var(--bento-card-bg-solid)',
-  color: 'var(--bento-text)',
-  borderRadius: 'var(--bento-card-radius)',
-  border: '1px solid var(--bento-border)',
-  boxShadow: 'var(--bento-card-shadow)',
-  padding: '24px',
-  maxWidth: '480px',
-  width: '100%',
-  boxSizing: 'border-box',
-  fontFamily: 'var(--bento-font-body)',
 };
 
 const alertErrorStyle: React.CSSProperties = {
@@ -268,7 +232,8 @@ export function AjustesView({
     user?: TeamMemberDTO;
     customPassword: string;
     error: string | null;
-  }>({ open: false, customPassword: '', error: null });
+    submitting: boolean;
+  }>({ open: false, customPassword: '', error: null, submitting: false });
 
   // Formulario Cambiar Contraseña Propia
   const [currentPassword, setCurrentPassword] = useState('');
@@ -446,7 +411,7 @@ export function AjustesView({
 
   const handleResetPassword = async () => {
     const user = resetModalData.user;
-    if (!user) return;
+    if (!user || resetModalData.submitting) return;
     const pwd = resetModalData.customPassword.trim();
     if (pwd && pwd.length < 8) {
       setResetModalData((prev) => ({
@@ -455,17 +420,19 @@ export function AjustesView({
       }));
       return;
     }
+    setResetModalData((prev) => ({ ...prev, error: null, submitting: true }));
     try {
       const res = await resetTeamMemberPassword(user.id, pwd || undefined);
       setToastMessage(
         `Contraseña restablecida. Nueva: ${res?.data?.password || pwd || 'generada'}`
       );
-      setResetModalData({ open: false, customPassword: '', error: null });
+      setResetModalData({ open: false, customPassword: '', error: null, submitting: false });
       await fetchTeam();
     } catch (err: any) {
       setResetModalData((prev) => ({
         ...prev,
         error: err?.message || 'Error al restablecer contraseña',
+        submitting: false,
       }));
     }
   };
@@ -763,6 +730,7 @@ export function AjustesView({
                                       user: member,
                                       customPassword: generatePassword(),
                                       error: null,
+                                      submitting: false,
                                     })
                                   }
                                   style={actionButtonStyle}
@@ -1116,195 +1084,175 @@ export function AjustesView({
       )}
 
       {/* Modal Agregar Miembro (solo ADMIN) */}
-      {showAddModal && isAdmin && (
-        <div role="dialog" aria-modal="true" aria-labelledby="add-member-title" style={modalBackdropStyle}>
-          <div style={modalCardStyle}>
-            <h3
-              id="add-member-title"
+      <Modal
+        open={showAddModal && isAdmin}
+        title="Agregar nuevo miembro"
+        onClose={() => {
+          if (submittingAdd) return;
+          setShowAddModal(false);
+          resetAddForm();
+        }}
+        onSubmit={handleAddMember}
+        primaryLabel="Crear miembro"
+        primaryLoading={submittingAdd}
+        primaryLoadingLabel="Guardando..."
+        cancelLabel="Cancelar"
+        dismissOnOutside={false}
+        maxWidth="480px"
+      >
+        <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--bento-text-muted)' }}>
+          Crea una cuenta activa para un colaborador del restaurante.
+        </p>
+
+        {addError && (
+          <div role="alert" style={alertErrorStyle}>
+            {addError}
+          </div>
+        )}
+
+        <div>
+          <label
+            htmlFor="add-member-email"
+            style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
+          >
+            Email
+          </label>
+          <input
+            id="add-member-email"
+            type="email"
+            value={newEmail}
+            onChange={(e) => setNewEmail(e.target.value)}
+            placeholder="ejemplo@restaurante.com"
+            style={inputStyle}
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="add-member-name"
+            style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
+          >
+            Nombre completo
+          </label>
+          <input
+            id="add-member-name"
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Juan Pérez"
+            style={inputStyle}
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="add-member-role"
+            style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
+          >
+            Rol
+          </label>
+          <select
+            id="add-member-role"
+            data-testid="create-role-select"
+            value={newRole}
+            onChange={(e) => setNewRole(e.target.value as CreatableRole)}
+            style={inputStyle}
+          >
+            {CREATABLE_ROLE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {newRole === 'MONITOR' && (
+          <div>
+            <label
+              htmlFor="add-member-monitor-kind"
+              style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
+            >
+              Tipo de monitor
+            </label>
+            <select
+              id="add-member-monitor-kind"
+              data-testid="create-monitor-kind-select"
+              value={newMonitorKind}
+              onChange={(e) => setNewMonitorKind(e.target.value as MonitorKind)}
+              style={inputStyle}
+            >
+              <option value="kitchen">Cocina</option>
+              <option value="bar">Bar</option>
+            </select>
+          </div>
+        )}
+
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <label htmlFor="add-member-password" style={{ fontSize: '0.875rem', fontWeight: 600 }}>
+              Contraseña inicial
+            </label>
+            <button
+              type="button"
+              onClick={() => setNewPassword(generatePassword())}
               style={{
-                margin: '0 0 8px 0',
-                fontSize: '1.25rem',
-                fontFamily: 'var(--bento-font-heading)',
-                color: 'var(--bento-text-strong)',
+                background: 'none',
+                border: 'none',
+                color: 'var(--bento-primary)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
               }}
             >
-              Agregar nuevo miembro
-            </h3>
-            <p style={{ margin: '0 0 16px 0', fontSize: '0.875rem', color: 'var(--bento-text-muted)' }}>
-              Crea una cuenta activa para un colaborador del restaurante.
-            </p>
-
-            {addError && (
-              <div role="alert" style={alertErrorStyle}>
-                {addError}
-              </div>
-            )}
-
-            <form
-              noValidate
-              onSubmit={handleAddMember}
-              style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
+              Generar aleatoria
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
+            <input
+              id="add-member-password"
+              type={showNewPassword ? 'text' : 'password'}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Mínimo 8 caracteres"
+              style={{ ...inputStyle, flex: 1 }}
+            />
+            <button
+              type="button"
+              onClick={() => setShowNewPassword(!showNewPassword)}
+              style={actionButtonStyle}
             >
-              <div>
-                <label
-                  htmlFor="add-member-email"
-                  style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
-                >
-                  Email
-                </label>
-                <input
-                  id="add-member-email"
-                  type="email"
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="ejemplo@restaurante.com"
-                  style={inputStyle}
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="add-member-name"
-                  style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
-                >
-                  Nombre completo
-                </label>
-                <input
-                  id="add-member-name"
-                  type="text"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Juan Pérez"
-                  style={inputStyle}
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="add-member-role"
-                  style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
-                >
-                  Rol
-                </label>
-                <select
-                  id="add-member-role"
-                  data-testid="create-role-select"
-                  value={newRole}
-                  onChange={(e) => setNewRole(e.target.value as CreatableRole)}
-                  style={inputStyle}
-                >
-                  {CREATABLE_ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {newRole === 'MONITOR' && (
-                <div>
-                  <label
-                    htmlFor="add-member-monitor-kind"
-                    style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
-                  >
-                    Tipo de monitor
-                  </label>
-                  <select
-                    id="add-member-monitor-kind"
-                    data-testid="create-monitor-kind-select"
-                    value={newMonitorKind}
-                    onChange={(e) => setNewMonitorKind(e.target.value as MonitorKind)}
-                    style={inputStyle}
-                  >
-                    <option value="kitchen">Cocina</option>
-                    <option value="bar">Bar</option>
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <label htmlFor="add-member-password" style={{ fontSize: '0.875rem', fontWeight: 600 }}>
-                    Contraseña inicial
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setNewPassword(generatePassword())}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: 'var(--bento-primary)',
-                      fontSize: '0.75rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Generar aleatoria
-                  </button>
-                </div>
-                <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-                  <input
-                    id="add-member-password"
-                    type={showNewPassword ? 'text' : 'password'}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Mínimo 8 caracteres"
-                    style={{ ...inputStyle, flex: 1 }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowNewPassword(!showNewPassword)}
-                    style={actionButtonStyle}
-                  >
-                    {showNewPassword ? 'Ocultar' : 'Ver'}
-                  </button>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '12px' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAddModal(false);
-                    resetAddForm();
-                  }}
-                  style={secondaryButtonStyle}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingAdd}
-                  style={{
-                    ...primaryButtonStyle,
-                    cursor: submittingAdd ? 'not-allowed' : 'pointer',
-                    opacity: submittingAdd ? 0.7 : 1,
-                  }}
-                >
-                  {submittingAdd ? 'Guardando...' : 'Crear miembro'}
-                </button>
-              </div>
-            </form>
+              {showNewPassword ? 'Ocultar' : 'Ver'}
+            </button>
           </div>
         </div>
-      )}
+      </Modal>
 
       {/* Modal Editar Miembro (nombre, rol, monitorKind) */}
-      {editModalData.open && editModalData.user && isAdmin && (
-        <div role="dialog" aria-modal="true" aria-labelledby="edit-member-title" style={modalBackdropStyle}>
-          <div style={modalCardStyle}>
-            <h3
-              id="edit-member-title"
-              style={{
-                margin: '0 0 8px 0',
-                fontSize: '1.25rem',
-                fontFamily: 'var(--bento-font-heading)',
-                color: 'var(--bento-text-strong)',
-              }}
-            >
-              Editar miembro
-            </h3>
-            <p style={{ margin: '0 0 16px 0', fontSize: '0.875rem', color: 'var(--bento-text-muted)' }}>
+      <Modal
+        open={Boolean(editModalData.open && editModalData.user && isAdmin)}
+        title="Editar miembro"
+        onClose={() => {
+          if (editModalData.submitting) return;
+          setEditModalData({
+            open: false,
+            displayName: '',
+            selectedRole: 'WAITER',
+            monitorKind: 'kitchen',
+            error: null,
+            submitting: false,
+          });
+        }}
+        onSubmit={handleUpdateMember}
+        primaryLabel="Guardar cambios"
+        primaryLoading={editModalData.submitting}
+        primaryLoadingLabel="Guardando..."
+        cancelLabel="Cancelar"
+        dismissOnOutside={false}
+        maxWidth="480px"
+      >
+        {editModalData.user && (
+          <>
+            <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--bento-text-muted)' }}>
               Actualizar datos de {editModalData.user.email}.
             </p>
 
@@ -1314,138 +1262,102 @@ export function AjustesView({
               </div>
             )}
 
-            <form
-              noValidate
-              onSubmit={handleUpdateMember}
-              style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
-            >
-              <div>
-                <label
-                  htmlFor="edit-member-name"
-                  style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
-                >
-                  Nombre completo
-                </label>
-                <input
-                  id="edit-member-name"
-                  data-testid="edit-name-input"
-                  type="text"
-                  value={editModalData.displayName}
-                  onChange={(e) =>
-                    setEditModalData((prev) => ({ ...prev, displayName: e.target.value }))
-                  }
-                  style={inputStyle}
-                />
-              </div>
+            <div>
+              <label
+                htmlFor="edit-member-name"
+                style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
+              >
+                Nombre completo
+              </label>
+              <input
+                id="edit-member-name"
+                data-testid="edit-name-input"
+                type="text"
+                value={editModalData.displayName}
+                onChange={(e) =>
+                  setEditModalData((prev) => ({ ...prev, displayName: e.target.value }))
+                }
+                style={inputStyle}
+              />
+            </div>
 
-              <div>
-                <label
-                  htmlFor="edit-member-role"
-                  style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
-                >
-                  Rol
-                </label>
-                {isEditingSelf || isEditingAdmin ? (
-                  <div
-                    data-testid="edit-role-readonly"
-                    style={{
-                      ...inputStyle,
-                      backgroundColor: 'var(--bento-subtle)',
-                      color: 'var(--bento-text-muted)',
-                      display: 'flex',
-                      alignItems: 'center',
-                    }}
-                  >
-                    {ROLE_DISPLAY_LABELS[editModalData.user.role] || editModalData.user.role} (
-                    {editModalData.user.role}) —{' '}
-                    {isEditingSelf
-                      ? 'No puedes cambiar tu propio rol'
-                      : 'El rol Administrador no se puede modificar'}
-                  </div>
-                ) : (
-                  <select
-                    id="edit-member-role"
-                    data-testid="edit-role-select"
-                    value={editModalData.selectedRole}
-                    onChange={(e) =>
-                      setEditModalData((prev) => ({
-                        ...prev,
-                        selectedRole: e.target.value as ManageableTeamRole,
-                      }))
-                    }
-                    style={inputStyle}
-                  >
-                    {CREATABLE_ROLE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                    {editModalData.user.role === 'STAFF' && (
-                      <option value="STAFF">Staff (legado)</option>
-                    )}
-                  </select>
-                )}
-              </div>
-
-              {!isEditingSelf && !isEditingAdmin && editModalData.selectedRole === 'MONITOR' && (
-                <div>
-                  <label
-                    htmlFor="edit-member-monitor-kind"
-                    style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
-                  >
-                    Tipo de monitor
-                  </label>
-                  <select
-                    id="edit-member-monitor-kind"
-                    data-testid="edit-monitor-kind-select"
-                    value={editModalData.monitorKind}
-                    onChange={(e) =>
-                      setEditModalData((prev) => ({
-                        ...prev,
-                        monitorKind: e.target.value as MonitorKind,
-                      }))
-                    }
-                    style={inputStyle}
-                  >
-                    <option value="kitchen">Cocina</option>
-                    <option value="bar">Bar</option>
-                  </select>
-                </div>
-              )}
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '12px' }}>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setEditModalData({
-                      open: false,
-                      displayName: '',
-                      selectedRole: 'WAITER',
-                      monitorKind: 'kitchen',
-                      error: null,
-                      submitting: false,
-                    })
-                  }
-                  style={secondaryButtonStyle}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={editModalData.submitting}
+            <div>
+              <label
+                htmlFor="edit-member-role"
+                style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
+              >
+                Rol
+              </label>
+              {isEditingSelf || isEditingAdmin ? (
+                <div
+                  data-testid="edit-role-readonly"
                   style={{
-                    ...primaryButtonStyle,
-                    cursor: editModalData.submitting ? 'not-allowed' : 'pointer',
-                    opacity: editModalData.submitting ? 0.7 : 1,
+                    ...inputStyle,
+                    backgroundColor: 'var(--bento-subtle)',
+                    color: 'var(--bento-text-muted)',
+                    display: 'flex',
+                    alignItems: 'center',
                   }}
                 >
-                  {editModalData.submitting ? 'Guardando...' : 'Guardar cambios'}
-                </button>
+                  {ROLE_DISPLAY_LABELS[editModalData.user.role] || editModalData.user.role} (
+                  {editModalData.user.role}) —{' '}
+                  {isEditingSelf
+                    ? 'No puedes cambiar tu propio rol'
+                    : 'El rol Administrador no se puede modificar'}
+                </div>
+              ) : (
+                <select
+                  id="edit-member-role"
+                  data-testid="edit-role-select"
+                  value={editModalData.selectedRole}
+                  onChange={(e) =>
+                    setEditModalData((prev) => ({
+                      ...prev,
+                      selectedRole: e.target.value as ManageableTeamRole,
+                    }))
+                  }
+                  style={inputStyle}
+                >
+                  {CREATABLE_ROLE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                  {editModalData.user.role === 'STAFF' && (
+                    <option value="STAFF">Staff (legado)</option>
+                  )}
+                </select>
+              )}
+            </div>
+
+            {!isEditingSelf && !isEditingAdmin && editModalData.selectedRole === 'MONITOR' && (
+              <div>
+                <label
+                  htmlFor="edit-member-monitor-kind"
+                  style={{ display: 'block', marginBottom: '4px', fontSize: '0.875rem', fontWeight: 600 }}
+                >
+                  Tipo de monitor
+                </label>
+                <select
+                  id="edit-member-monitor-kind"
+                  data-testid="edit-monitor-kind-select"
+                  value={editModalData.monitorKind}
+                  onChange={(e) =>
+                    setEditModalData((prev) => ({
+                      ...prev,
+                      monitorKind: e.target.value as MonitorKind,
+                    }))
+                  }
+                  style={inputStyle}
+                >
+                  <option value="kitchen">Cocina</option>
+                  <option value="bar">Bar</option>
+                </select>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            )}
+          </>
+        )}
+      </Modal>
 
       {/* ModalConfirm Desactivar / Reactivar */}
       {confirmModalData.open && confirmModalData.user && isAdmin && (
@@ -1481,21 +1393,24 @@ export function AjustesView({
       )}
 
       {/* Modal Restablecer Contraseña */}
-      {resetModalData.open && resetModalData.user && isAdmin && (
-        <div role="dialog" aria-modal="true" aria-labelledby="reset-password-title" style={modalBackdropStyle}>
-          <div style={{ ...modalCardStyle, maxWidth: '440px' }}>
-            <h3
-              id="reset-password-title"
-              style={{
-                margin: '0 0 8px 0',
-                fontSize: '1.25rem',
-                fontFamily: 'var(--bento-font-heading)',
-                color: 'var(--bento-text-strong)',
-              }}
-            >
-              Restablecer contraseña
-            </h3>
-            <p style={{ margin: '0 0 16px 0', fontSize: '0.875rem', color: 'var(--bento-text-muted)' }}>
+      <Modal
+        open={Boolean(resetModalData.open && resetModalData.user && isAdmin)}
+        title="Restablecer contraseña"
+        onClose={() => {
+          if (resetModalData.submitting) return;
+          setResetModalData({ open: false, customPassword: '', error: null, submitting: false });
+        }}
+        primaryLabel="Restablecer"
+        onPrimary={handleResetPassword}
+        primaryLoading={resetModalData.submitting}
+        primaryLoadingLabel="Restableciendo..."
+        cancelLabel="Cancelar"
+        dismissOnOutside={false}
+        maxWidth="440px"
+      >
+        {resetModalData.user && (
+          <>
+            <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--bento-text-muted)' }}>
               Asigna una nueva contraseña temporal para {resetModalData.user.displayName}.
             </p>
 
@@ -1546,22 +1461,9 @@ export function AjustesView({
                 Regenerar contraseña
               </button>
             </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>
-              <button
-                type="button"
-                onClick={() => setResetModalData({ open: false, customPassword: '', error: null })}
-                style={secondaryButtonStyle}
-              >
-                Cancelar
-              </button>
-              <button type="button" onClick={handleResetPassword} style={primaryButtonStyle}>
-                Restablecer
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Modal>
     </div>
   );
 }

@@ -3,6 +3,8 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation';
 import {
   BentoCard,
+  Button,
+  Modal,
   StatusChip,
   TabsPill,
   SlaDot,
@@ -485,49 +487,48 @@ export default function TerminalMeseroPage() {
       )}
 
       {/* 2. Modal / Drawer para Toma de Comanda */}
-      {orderTargetTable && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 200,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'flex-end',
-            justifyContent: 'center',
-          }}
-        >
-          <div
-            style={{
-              width: '100%',
-              maxWidth: '600px',
-              maxHeight: '90vh',
-              backgroundColor: 'var(--bento-page-bg)',
-              borderTopLeftRadius: 'var(--bento-card-radius)',
-              borderTopRightRadius: 'var(--bento-card-radius)',
-              padding: '1.25rem',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '1rem',
-              overflowY: 'auto',
-              boxSizing: 'border-box',
-              boxShadow: '0 -4px 20px rgba(0,0,0,0.15)',
-            }}
-          >
+      <Modal
+        open={Boolean(orderTargetTable)}
+        title={orderTargetTable ? `Tomar Pedido — Mesa ${orderTargetTable.label}` : 'Tomar Pedido'}
+        onClose={() => {
+          if (!isSubmittingOrder) {
+            void handleCloseOrderModal();
+          }
+        }}
+        dismissOnOutside={false}
+        maxWidth="600px"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={isSubmittingOrder}
+              onClick={handleCloseOrderModal}
+            >
+              Cancelar
+            </Button>
+            {cart.length > 0 && (
+              <Button
+                variant="primary"
+                disabled={isSubmittingOrder}
+                loading={isSubmittingOrder}
+                loadingLabel="Enviando comanda..."
+                onClick={handleConfirmOrder}
+              >
+                {`Enviar a Cocina • ${formatCOP(cartTotal)}`}
+              </Button>
+            )}
+          </>
+        }
+      >
+        {orderTargetTable && (
+          <>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <h2 style={{ margin: 0, fontSize: '1.125rem', fontWeight: 700, color: 'var(--bento-text-strong)' }}>
-                  Tomar Pedido — Mesa {orderTargetTable.label}
-                </h2>
-                <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--bento-text-muted)' }}>
-                  Selecciona productos del menú
-                </p>
-              </div>
+              <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--bento-text-muted)' }}>
+                Selecciona productos del menú
+              </p>
               <button
                 type="button"
-                aria-label="Cancelar"
+                aria-label="Cerrar"
                 disabled={isSubmittingOrder}
                 onClick={handleCloseOrderModal}
                 style={{
@@ -544,13 +545,27 @@ export default function TerminalMeseroPage() {
             </div>
 
             {orderSuccessMessage && (
-              <div style={{ padding: '0.75rem', backgroundColor: 'var(--bento-status-available-bg)', color: 'var(--bento-status-available-text)', borderRadius: '8px' }}>
+              <div
+                style={{
+                  padding: '0.75rem',
+                  backgroundColor: 'var(--bento-status-available-bg)',
+                  color: 'var(--bento-status-available-text)',
+                  borderRadius: '8px',
+                }}
+              >
                 {orderSuccessMessage}
               </div>
             )}
 
             {error && (
-              <div style={{ padding: '0.75rem', backgroundColor: 'var(--bento-status-occupied-bg)', color: 'var(--bento-status-occupied-text)', borderRadius: '8px' }}>
+              <div
+                style={{
+                  padding: '0.75rem',
+                  backgroundColor: 'var(--bento-status-occupied-bg)',
+                  color: 'var(--bento-status-occupied-text)',
+                  borderRadius: '8px',
+                }}
+              >
                 {error}
               </div>
             )}
@@ -564,7 +579,7 @@ export default function TerminalMeseroPage() {
                   padding: '0.375rem 0.75rem',
                   borderRadius: 'var(--bento-pill-radius)',
                   border: 'none',
-                  backgroundColor: selectedCategory === 'ALL' ? 'var(--bento-primary)' : 'rgba(255,255,255,0.7)',
+                  backgroundColor: selectedCategory === 'ALL' ? 'var(--bento-primary)' : 'var(--bento-card-bg)',
                   color: selectedCategory === 'ALL' ? 'var(--bento-card-bg-solid)' : 'var(--bento-text)',
                   fontSize: '0.8125rem',
                   fontWeight: 600,
@@ -583,7 +598,7 @@ export default function TerminalMeseroPage() {
                     padding: '0.375rem 0.75rem',
                     borderRadius: 'var(--bento-pill-radius)',
                     border: 'none',
-                    backgroundColor: selectedCategory === c.id ? 'var(--bento-primary)' : 'rgba(255,255,255,0.7)',
+                    backgroundColor: selectedCategory === c.id ? 'var(--bento-primary)' : 'var(--bento-card-bg)',
                     color: selectedCategory === c.id ? 'var(--bento-card-bg-solid)' : 'var(--bento-text)',
                     fontSize: '0.8125rem',
                     fontWeight: 600,
@@ -608,7 +623,7 @@ export default function TerminalMeseroPage() {
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       padding: '0.5rem 0.75rem',
-                      backgroundColor: 'rgba(255,255,255,0.6)',
+                      backgroundColor: 'var(--bento-card-bg)',
                       borderRadius: '8px',
                       border: '1px solid var(--bento-border)',
                     }}
@@ -643,7 +658,7 @@ export default function TerminalMeseroPage() {
             {cart.length > 0 && (
               <div
                 style={{
-                  backgroundColor: 'rgba(255,255,255,0.8)',
+                  backgroundColor: 'var(--bento-card-bg)',
                   padding: '0.75rem',
                   borderRadius: '10px',
                   border: '1px solid var(--bento-border)',
@@ -673,32 +688,13 @@ export default function TerminalMeseroPage() {
                     border: '1px solid var(--bento-border)',
                     fontSize: '0.75rem',
                     boxSizing: 'border-box',
-                    marginBottom: '0.5rem',
                   }}
                 />
-                <button
-                  type="button"
-                  onClick={handleConfirmOrder}
-                  disabled={isSubmittingOrder}
-                  style={{
-                    width: '100%',
-                    padding: '0.625rem',
-                    backgroundColor: 'var(--bento-primary)',
-                    color: 'var(--bento-card-bg-solid)',
-                    border: 'none',
-                    borderRadius: 'var(--bento-inner-radius)',
-                    fontWeight: 700,
-                    fontSize: '0.875rem',
-                    cursor: isSubmittingOrder ? 'wait' : 'pointer',
-                  }}
-                >
-                  {isSubmittingOrder ? 'Enviando comanda...' : `Enviar a Cocina • ${formatCOP(cartTotal)}`}
-                </button>
               </div>
             )}
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Modal>
 
       {/* 3. Selector de Zona */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', overflowX: 'auto', paddingBottom: '4px' }}>
@@ -867,50 +863,53 @@ export default function TerminalMeseroPage() {
       </div>
 
       {/* Modal de Cambio de Mesa (R12) */}
-      {movingSession && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '1rem',
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: 'var(--bento-card-bg-solid)',
-              borderRadius: 'var(--bento-card-radius)',
-              padding: '1.5rem',
-              maxWidth: '420px',
-              width: '100%',
-              boxShadow: 'var(--bento-card-shadow)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '1rem',
-            }}
-          >
-            <div>
-              <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, color: 'var(--bento-text-strong)' }}>
-                Cambiar Mesa {movingSession.sourceTableLabel}
-              </h3>
-              <p style={{ margin: '4px 0 0 0', fontSize: '0.8125rem', color: 'var(--bento-text-muted)' }}>
-                Selecciona la mesa libre a la cual trasladar la comanda y comensales.
-              </p>
-            </div>
+      <Modal
+        open={Boolean(movingSession)}
+        title={movingSession ? `Cambiar Mesa ${movingSession.sourceTableLabel}` : 'Cambiar Mesa'}
+        onClose={() => {
+          if (!isSubmittingMove) {
+            setMovingSession(null);
+          }
+        }}
+        dismissOnOutside={false}
+        maxWidth="420px"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={isSubmittingMove}
+              onClick={() => {
+                if (!isSubmittingMove) {
+                  setMovingSession(null);
+                }
+              }}
+            >
+              Cancelar
+            </Button>
+            <Button
+              variant="primary"
+              onClick={handleConfirmMove}
+              disabled={!targetMoveTableId || isSubmittingMove}
+              loading={isSubmittingMove}
+              loadingLabel="Cambiando..."
+            >
+              Confirmar Traslado
+            </Button>
+          </>
+        }
+      >
+        {movingSession && (
+          <>
+            <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--bento-text-muted)' }}>
+              Selecciona la mesa libre a la cual trasladar la comanda y comensales.
+            </p>
 
             {moveError && (
               <div
                 style={{
                   padding: '0.625rem',
-                  backgroundColor: 'rgba(239, 68, 68, 0.1)',
-                  color: 'var(--bento-status-occupied)',
+                  backgroundColor: 'var(--bento-status-occupied-bg)',
+                  color: 'var(--bento-status-occupied-text)',
                   borderRadius: '6px',
                   fontSize: '0.8125rem',
                 }}
@@ -941,7 +940,7 @@ export default function TerminalMeseroPage() {
                     borderRadius: '8px',
                     border: '1px solid var(--bento-border)',
                     fontSize: '0.875rem',
-                    backgroundColor: 'rgba(255,255,255,0.9)',
+                    backgroundColor: 'var(--bento-field-bg)',
                     boxSizing: 'border-box',
                     outline: 'none',
                   }}
@@ -958,45 +957,9 @@ export default function TerminalMeseroPage() {
                 </select>
               </div>
             )}
-
-            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', marginTop: '0.5rem' }}>
-              <button
-                type="button"
-                onClick={() => setMovingSession(null)}
-                style={{
-                  padding: '0.5rem 1rem',
-                  backgroundColor: 'transparent',
-                  border: '1px solid var(--bento-border)',
-                  borderRadius: 'var(--bento-pill-radius)',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  color: 'var(--bento-text)',
-                }}
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmMove}
-                disabled={!targetMoveTableId || isSubmittingMove}
-                style={{
-                  padding: '0.5rem 1.25rem',
-                  backgroundColor: !targetMoveTableId || isSubmittingMove ? 'rgba(0,0,0,0.15)' : 'var(--bento-primary)',
-                  color: 'var(--bento-card-bg-solid)',
-                  border: 'none',
-                  borderRadius: 'var(--bento-pill-radius)',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  cursor: !targetMoveTableId || isSubmittingMove ? 'not-allowed' : 'pointer',
-                }}
-              >
-                {isSubmittingMove ? 'Cambiando...' : 'Confirmar Traslado'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Modal>
     </div>
   );
 }
