@@ -98,4 +98,7 @@ export const routeTable: RouteDefinition[] = [
   { method: 'GET', path: '/v1/checkout/:sessionId', auth: true, requiredRoles: ['admin', 'manager', 'staff', 'waiter', 'cashier'], targetService: 'ordering' },
   { method: 'POST', path: '/v1/checkout/confirm', auth: true, requiredRoles: ['admin', 'manager', 'staff', 'waiter', 'cashier'], targetService: 'ordering' },
   { method: 'POST', path: '/v1/checkout/:sessionId/retry-invoice', auth: true, requiredRoles: ['admin', 'manager', 'staff', 'waiter', 'cashier'], targetService: 'ordering' },
+
+  // Reports
+  { method: 'GET', path: '/v1/reports/sales/today', auth: true, requiredRoles: ['admin', 'manager'], targetService: 'ordering' },
 ];

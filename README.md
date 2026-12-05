@@ -308,7 +308,7 @@ El backend está contenedorizado (un `Dockerfile` por servicio). Los frontends s
 | `GATEWAY_PORT` | `4000` | Puerto público del gateway |
 | `CORS_ORIGINS` | `http://localhost:3000,http://localhost:3001` | Orígenes de los frontends permitidos por el gateway (el script demo añade automáticamente la IP local) |
 | `PWA_BASE_URL` | `http://localhost:3001` | URL pública de la PWA; el Session Service la usa para construir el enlace/QR de cada mesa |
-| `RESTAURANT_TIMEZONE` | `America/Bogota` | Zona horaria IANA del restaurante para determinar "hoy" en reservas (`GET /tables` y `GET /reservations?date=`) |
+| `RESTAURANT_TIMEZONE` | `America/Bogota` | Zona horaria IANA del restaurante para determinar "hoy" en reservas (`session`: `GET /tables` y `GET /reservations?date=`) y en ventas del día (`ordering`: `GET /v1/reports/sales/today`) |
 | `LAN_IP` | (autodetectada) | IP de red local del host para pruebas en WiFi desde móviles (usada por `pnpm demo`) |
 | `MIN_ADMIN_PASSWORD_LENGTH` | `8` | Longitud mínima exigida para la contraseña de admin en Identity service (`4` para entorno demo local) |
 | `DEMO_ADMIN_PASSWORD` | `admin` | Contraseña asignada a la cuenta `admin` por el seed demo (`scripts/seed-demo.mjs`) |
