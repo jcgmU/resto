@@ -8,6 +8,7 @@ import {
   isRouteAllowedForRole,
   logout,
 } from '../../lib/auth';
+import { ChangePasswordModal } from '../../components/ChangePasswordModal';
 
 interface TerminalUser {
   displayName?: string;
@@ -43,6 +44,7 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
   const pathname = usePathname();
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [currentUser, setCurrentUser] = useState<TerminalUser | null>(null);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   useEffect(() => {
     const token = ApiClient.token;
@@ -210,6 +212,25 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
 
           <button
             type="button"
+            onClick={() => setChangePasswordOpen(true)}
+            data-testid="terminal-change-password-btn"
+            style={{
+              backgroundColor: 'var(--bento-card-bg-solid)',
+              border: '1px solid var(--bento-border)',
+              borderRadius: 'var(--bento-inner-radius)',
+              color: 'var(--bento-text)',
+              padding: '0.375rem 0.75rem',
+              fontFamily: 'var(--bento-font-body)',
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Cambiar contraseña
+          </button>
+
+          <button
+            type="button"
             onClick={handleLogout}
             data-testid="terminal-logout-btn"
             style={{
@@ -242,6 +263,12 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
       >
         {children}
       </main>
+
+      <ChangePasswordModal
+        open={changePasswordOpen}
+        onClose={() => setChangePasswordOpen(false)}
+        onReenter={handleLogout}
+      />
     </div>
   );
 }
