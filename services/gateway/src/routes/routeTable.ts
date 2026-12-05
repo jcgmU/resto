@@ -64,7 +64,7 @@ export const routeTable: RouteDefinition[] = [
   { method: 'PATCH', path: '/v1/tables/:tableId', auth: true, requiredRoles: ['admin', 'manager'], targetService: 'session' },
   { method: 'DELETE', path: '/v1/tables/:tableId', auth: true, requiredRoles: ['admin', 'manager'], targetService: 'session' },
   { method: 'POST', path: '/v1/tables', auth: true, requiredRoles: ['admin', 'manager'], targetService: 'session' },
-  { method: 'GET', path: '/v1/tables', auth: true, requiredRoles: ['admin', 'manager', 'staff', 'waiter', 'cashier'], targetService: 'session' },
+  { method: 'GET', path: '/v1/tables', auth: true, requiredRoles: ['admin', 'manager', 'staff', 'waiter', 'cashier', 'monitor'], targetService: 'session' },
   { method: 'PATCH', path: '/v1/sessions/:id/close', auth: true, requiredRoles: ['admin', 'manager', 'staff', 'waiter', 'cashier'], targetService: 'session' },
   { method: 'POST', path: '/v1/sessions/:id/close', auth: true, requiredRoles: ['admin', 'manager', 'staff', 'waiter', 'cashier'], targetService: 'session' },
   { method: 'POST', path: '/v1/sessions/:id/bill-request', auth: true, targetService: 'session' },

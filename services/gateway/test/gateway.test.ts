@@ -1147,14 +1147,24 @@ describe('B. @services/gateway — API Gateway (Tests 15-27)', () => {
         }
       });
 
-      test('GET /v1/tables denegado para MONITOR -> 403 FORBIDDEN', async () => {
+      test('GET /v1/tables permitido para MONITOR -> proxy a session', async () => {
         const token = makeToken('MONITOR');
+        const upstream = nock('http://localhost:4003', {
+          reqheaders: {
+            'x-internal-token': INTERNAL_SECRET,
+            'x-user-role': 'MONITOR',
+          },
+        })
+          .get('/tables')
+          .reply(200, [{ tableId: 't-1', label: 'Terraza 4' }]);
+
         const res = await request(app)
           .get('/v1/tables')
           .set('Authorization', `Bearer ${token}`);
 
-        expect(res.status).toBe(403);
-        expect(res.body.error.code).toBe('FORBIDDEN');
+        expect(upstream.isDone()).toBe(true);
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual([{ tableId: 't-1', label: 'Terraza 4' }]);
       });
 
       test('POST /v1/sessions/:id/move y /v1/sessions/move permitidos para WAITER -> proxy a session', async () => {
