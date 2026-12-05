@@ -117,38 +117,162 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
         boxSizing: 'border-box',
       }}
     >
+      <style>{`
+        .terminal-header {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.5rem;
+          padding: 0.5rem clamp(0.75rem, 3vw, 1.5rem);
+          width: 100%;
+          max-width: 100%;
+          box-sizing: border-box;
+          background-color: rgba(255, 255, 255, 0.65);
+          backdrop-filter: blur(10px);
+          -webkit-backdrop-filter: blur(10px);
+          border-bottom: 1px solid var(--bento-border);
+          box-shadow: var(--bento-card-shadow);
+          position: sticky;
+          top: 0;
+          z-index: 100;
+        }
+        .terminal-header-brand {
+          display: flex;
+          align-items: center;
+          gap: 0.75rem;
+          min-width: 0;
+          max-width: 100%;
+          flex: 1 1 auto;
+        }
+        .terminal-header-title {
+          margin: 0;
+          font-size: 1.125rem;
+          font-weight: 700;
+          font-family: var(--bento-font-heading);
+          color: var(--bento-text-strong);
+          line-height: 1.2;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .terminal-header-actions {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0.5rem;
+          min-width: 0;
+          max-width: 100%;
+        }
+        .terminal-user-info {
+          display: flex;
+          align-items: center;
+          gap: 0.5rem;
+          min-width: 0;
+          max-width: 100%;
+        }
+        .terminal-user-name {
+          font-size: 0.875rem;
+          font-weight: 600;
+          color: var(--bento-text-strong);
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          min-width: 0;
+          max-width: 100%;
+        }
+        .terminal-role-pill {
+          font-size: 0.75rem;
+          font-weight: 600;
+          padding: 0.2rem 0.5rem;
+          border-radius: var(--bento-pill-radius);
+          background-color: rgba(0, 0, 0, 0.06);
+          color: var(--bento-text-muted);
+          flex-shrink: 0;
+        }
+        .terminal-auth-actions {
+          display: inline-flex;
+          flex-wrap: nowrap;
+          align-items: center;
+          gap: 0.5rem;
+          max-width: 100%;
+        }
+        .terminal-panel-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-height: var(--bento-touch-target);
+          max-width: 100%;
+          box-sizing: border-box;
+          background: rgba(255, 255, 255, 0.7);
+          border: 1px solid var(--bento-border);
+          border-radius: var(--bento-inner-radius);
+          padding: 0.375rem 0.75rem;
+          font-size: 0.8125rem;
+          font-weight: 600;
+          color: var(--bento-text);
+          cursor: pointer;
+        }
+        .terminal-auth-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-height: var(--bento-touch-target);
+          max-width: 100%;
+          box-sizing: border-box;
+          border-radius: var(--bento-inner-radius);
+          padding: 0.375rem 0.75rem;
+          font-size: 0.8125rem;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        @media (max-width: 767px) {
+          .terminal-header {
+            padding: 0.5rem 0.75rem;
+            gap: 0.5rem;
+          }
+          .terminal-header-brand {
+            order: 1;
+            flex: 0 0 auto;
+            gap: 0.5rem;
+          }
+          .terminal-header-title {
+            font-size: 1rem;
+            overflow: visible;
+            text-overflow: clip;
+          }
+          .terminal-header-actions {
+            display: contents;
+          }
+          .terminal-user-info {
+            order: 2;
+            flex: 1 1 0;
+            min-width: 0;
+            justify-content: flex-end;
+          }
+          .terminal-role-pill {
+            display: none;
+          }
+          .terminal-auth-actions {
+            order: 3;
+            flex: 1 0 100%;
+            display: flex;
+            flex-wrap: nowrap;
+            align-items: center;
+            gap: 0.5rem;
+          }
+          .terminal-auth-btn {
+            white-space: nowrap;
+          }
+          .terminal-panel-btn {
+            order: 4;
+          }
+        }
+      `}</style>
+
       {/* Barra superior de terminal */}
-      <header
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '0.5rem',
-          padding: '0.5rem clamp(0.75rem, 3vw, 1.5rem)',
-          width: '100%',
-          maxWidth: '100%',
-          boxSizing: 'border-box',
-          backgroundColor: 'rgba(255, 255, 255, 0.65)',
-          backdropFilter: 'blur(10px)',
-          WebkitBackdropFilter: 'blur(10px)',
-          borderBottom: '1px solid var(--bento-border)',
-          boxShadow: 'var(--bento-card-shadow)',
-          position: 'sticky',
-          top: 0,
-          zIndex: 100,
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.75rem',
-            minWidth: 0,
-            maxWidth: '100%',
-            flex: '1 1 auto',
-          }}
-        >
+      <header className="terminal-header">
+        <div className="terminal-header-brand">
           <div
             style={{
               width: '2rem',
@@ -169,17 +293,7 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
           <div style={{ minWidth: 0, maxWidth: '100%' }}>
             <h1
               data-testid="terminal-header-title"
-              style={{
-                margin: 0,
-                fontSize: '1.125rem',
-                fontWeight: 700,
-                fontFamily: 'var(--bento-font-heading)',
-                color: 'var(--bento-text-strong)',
-                lineHeight: 1.2,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
+              className="terminal-header-title"
             >
               {title}
             </h1>
@@ -187,127 +301,62 @@ export default function TerminalShell({ children }: { children: React.ReactNode 
         </div>
 
         <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: '0.5rem',
-            minWidth: 0,
-            maxWidth: '100%',
-          }}
+          className="terminal-header-actions"
+          data-testid="terminal-header-actions"
         >
           {canGoToPanel && (
             <button
               type="button"
               onClick={() => router.push('/dashboard')}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                minHeight: 'var(--bento-touch-target)',
-                maxWidth: '100%',
-                boxSizing: 'border-box',
-                background: 'rgba(255, 255, 255, 0.7)',
-                border: '1px solid var(--bento-border)',
-                borderRadius: 'var(--bento-inner-radius)',
-                padding: '0.375rem 0.75rem',
-                fontSize: '0.8125rem',
-                fontWeight: 600,
-                color: 'var(--bento-text)',
-                cursor: 'pointer',
-              }}
+              className="terminal-panel-btn"
             >
               ← Ir al Panel
             </button>
           )}
 
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              minWidth: 0,
-              maxWidth: '100%',
-            }}
-          >
-            <span
-              style={{
-                fontSize: '0.875rem',
-                fontWeight: 600,
-                color: 'var(--bento-text-strong)',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-                minWidth: 0,
-                maxWidth: '100%',
-              }}
-            >
+          <div className="terminal-user-info">
+            <span className="terminal-user-name">
               {currentUser?.displayName || 'Usuario'}
             </span>
-            <span
-              style={{
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                padding: '0.2rem 0.5rem',
-                borderRadius: 'var(--bento-pill-radius)',
-                backgroundColor: 'rgba(0, 0, 0, 0.06)',
-                color: 'var(--bento-text-muted)',
-                flexShrink: 0,
-              }}
-            >
+            <span className="terminal-role-pill">
               {roleLabel}
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setChangePasswordOpen(true)}
-            data-testid="terminal-change-password-btn"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              minHeight: 'var(--bento-touch-target)',
-              maxWidth: '100%',
-              boxSizing: 'border-box',
-              backgroundColor: 'var(--bento-card-bg-solid)',
-              border: '1px solid var(--bento-border)',
-              borderRadius: 'var(--bento-inner-radius)',
-              color: 'var(--bento-text)',
-              padding: '0.375rem 0.75rem',
-              fontFamily: 'var(--bento-font-body)',
-              fontSize: '0.8125rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
+          <div
+            className="terminal-auth-actions"
+            data-testid="terminal-auth-actions"
           >
-            Cambiar contraseña
-          </button>
+            <button
+              type="button"
+              onClick={() => setChangePasswordOpen(true)}
+              data-testid="terminal-change-password-btn"
+              className="terminal-auth-btn"
+              style={{
+                backgroundColor: 'var(--bento-card-bg-solid)',
+                border: '1px solid var(--bento-border)',
+                color: 'var(--bento-text)',
+                fontFamily: 'var(--bento-font-body)',
+              }}
+            >
+              Cambiar contraseña
+            </button>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            data-testid="terminal-logout-btn"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              minHeight: 'var(--bento-touch-target)',
-              maxWidth: '100%',
-              boxSizing: 'border-box',
-              background: 'none',
-              border: '1px solid rgba(220, 53, 69, 0.3)',
-              borderRadius: 'var(--bento-inner-radius)',
-              color: 'var(--bento-status-occupied)',
-              padding: '0.375rem 0.75rem',
-              fontSize: '0.8125rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              transition: 'background 0.15s ease',
-            }}
-          >
-            Cerrar Sesión
-          </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              data-testid="terminal-logout-btn"
+              className="terminal-auth-btn"
+              style={{
+                background: 'none',
+                border: '1px solid rgba(220, 53, 69, 0.3)',
+                color: 'var(--bento-status-occupied)',
+                transition: 'background 0.15s ease',
+              }}
+            >
+              Cerrar Sesión
+            </button>
+          </div>
         </div>
       </header>
 
