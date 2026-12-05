@@ -79,9 +79,10 @@ describe('U1 (ronda 3): TerminalShell responsive header (Test G)', () => {
       const changePwdBtn = screen.getByRole('button', { name: 'Cambiar contraseña' });
       const logoutBtn = screen.getByRole('button', { name: 'Cerrar Sesión' });
 
-      const actionsGroup = logoutBtn.parentElement;
+      const actionsGroup = screen.queryByTestId('terminal-header-actions') ?? logoutBtn.parentElement;
       expect(actionsGroup).not.toBeNull();
       expect(actionsGroup).toContainElement(changePwdBtn);
+      expect(actionsGroup).toContainElement(logoutBtn);
       expect(actionsGroup).toHaveStyle({ flexWrap: 'wrap' });
 
       // Touch target en todos los botones del header
@@ -101,6 +102,40 @@ describe('U1 (ronda 3): TerminalShell responsive header (Test G)', () => {
         textOverflow: 'ellipsis',
         whiteSpace: 'nowrap',
       });
+    },
+  );
+
+  test.each([
+    ['WAITER', '/terminal-mesero'],
+    ['CASHIER', '/terminal-caja'],
+    ['MONITOR', '/monitor'],
+    ['ADMIN', '/terminal-mesero'],
+  ] as const)(
+    'Test H (%s en %s): Cambiar contraseña y Cerrar Sesión comparten contenedor dedicado con flex-wrap: nowrap y sin otros botones',
+    async (role, pathname) => {
+      setupSession(role, pathname, 'Usuario Operativo');
+
+      render(
+        <TerminalShell>
+          <div>Contenido terminal</div>
+        </TerminalShell>,
+      );
+
+      expect(await screen.findByText('Contenido terminal')).toBeInTheDocument();
+
+      const changePwdBtn = screen.getByRole('button', { name: 'Cambiar contraseña' });
+      const logoutBtn = screen.getByRole('button', { name: 'Cerrar Sesión' });
+
+      const authActions = screen.getByTestId('terminal-auth-actions');
+      expect(authActions).toContainElement(changePwdBtn);
+      expect(authActions).toContainElement(logoutBtn);
+      expect(authActions).toHaveStyle({ flexWrap: 'nowrap' });
+      expect(authActions.querySelectorAll('button')).toHaveLength(2);
+
+      if (role === 'ADMIN') {
+        const panelBtn = screen.getByRole('button', { name: /ir al panel/i });
+        expect(authActions).not.toContainElement(panelBtn);
+      }
     },
   );
 });
