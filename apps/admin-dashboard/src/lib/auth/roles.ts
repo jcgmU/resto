@@ -82,7 +82,10 @@ export function isRouteAllowedForRole(pathname: string, role: UserRole | null): 
   if (!role || role === 'CUSTOMER') return false;
   if (role === 'ADMIN' || role === 'MANAGER') return true;
 
-  const path = (pathname || '').toLowerCase();
+  const path = (pathname || '').split(/[?#]/)[0].toLowerCase();
+  if (role === 'STAFF' && (path === '/mesas/gestion' || path.startsWith('/mesas/gestion/'))) {
+    return false;
+  }
   const allowed = ROLE_ALLOWED_PREFIXES[role];
   if (!allowed) return false;
   return matchesPrefix(path, allowed);

@@ -9,6 +9,20 @@ import { ApiClient } from '../src/lib/api';
 import * as realtimeModule from '../src/lib/realtime';
 import { FeatureGuard, FeatureFlagProviderRoot, StaticFeatureFlagProvider } from '@packages/ui-components';
 
+const mockPush = jest.fn();
+const mockReplace = jest.fn();
+
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({
+    push: mockPush,
+    replace: mockReplace,
+    prefetch: jest.fn(),
+    back: jest.fn(),
+  }),
+  usePathname: () => '/',
+  useSearchParams: () => new URLSearchParams(),
+}));
+
 function makeJwt(role: string): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const body = Buffer.from(JSON.stringify({ sub: 'u-1', tenantId: 't-1', role })).toString('base64url');
@@ -518,22 +532,27 @@ describe('Unidad V23 — Resumen Operativo y Modo de Operación en Dashboard', (
   });
 });
 
-describe('U9 — Modo gestión y control de acceso por rol en /dashboard', () => {
+describe('U9 + U4 — Controles de gestión en /dashboard, Modal de Zonas con Avatar y control de acceso por rol', () => {
   const originalRequest = ApiClient.request;
+
+  beforeEach(() => {
+    mockPush.mockClear();
+    mockReplace.mockClear();
+  });
 
   afterEach(() => {
     ApiClient.request = originalRequest;
     jest.restoreAllMocks();
   });
 
-  test('ADMIN/MANAGER: activa Modo gestión, crea en lote con zoneId y capacity, desactiva en lote, edita en lote y borra con resultado parcial 409', async () => {
-    ApiClient.token = makeJwt('MANAGER');
+  test('ADMIN/MANAGER: NO muestra management-mode-toggle, muestra "Zonas", "Gestión en lote" (navega a /mesas/gestion) y "+ Nueva Mesa", y permite Rotar QR', async () => {
+    ApiClient.token = makeJwt('ADMIN');
 
     const zones = [
       { id: 'zone-salon', name: 'Salón Principal', sortOrder: 1 },
       { id: 'zone-terraza', name: 'Terraza', sortOrder: 2 },
     ];
-    let tables: any[] = [
+    const tables: any[] = [
       {
         tableId: 'tbl-1',
         label: '1',
@@ -554,8 +573,6 @@ describe('U9 — Modo gestión y control de acceso por rol en /dashboard', () =>
       },
     ];
     const sessions = [{ id: 'sess-2', tableId: 'tbl-2', status: 'active' }];
-    let lastCreateBatchBody: any = null;
-    let lastBatchUpdateBody: any = null;
 
     ApiClient.request = jest.fn(async (endpoint: string, opts?: any) => {
       if (endpoint === '/v1/tables') return [...tables];
@@ -568,55 +585,6 @@ describe('U9 — Modo gestión y control de acceso por rol en /dashboard', () =>
       if (endpoint.includes('/v1/orders')) return [];
       if (endpoint.includes('/v1/service-calls')) return [];
       if (endpoint === '/v1/identity/users') return [];
-
-      if (endpoint === '/v1/tables/batch' && opts?.method === 'POST') {
-        lastCreateBatchBody = JSON.parse(opts.body);
-        const created = [
-          {
-            tableId: 'tbl-t1',
-            label: 'Terraza 1',
-            capacity: lastCreateBatchBody.capacity,
-            zoneId: lastCreateBatchBody.zoneId,
-            status: 'AVAILABLE',
-            lifecycle: 'active',
-            createdAt: '2026-11-30T11:00:00Z',
-          },
-          {
-            tableId: 'tbl-t2',
-            label: 'Terraza 2',
-            capacity: lastCreateBatchBody.capacity,
-            zoneId: lastCreateBatchBody.zoneId,
-            status: 'AVAILABLE',
-            lifecycle: 'active',
-            createdAt: '2026-11-30T11:00:00Z',
-          },
-        ];
-        tables = [...tables, ...created];
-        return { status: 201, data: { tables: created } };
-      }
-
-      if (endpoint === '/v1/tables/batch' && opts?.method === 'PATCH') {
-        lastBatchUpdateBody = JSON.parse(opts.body);
-        tables = tables.map((t) => {
-          const patch = lastBatchUpdateBody.updates.find((u: any) => u.tableId === t.tableId);
-          if (!patch) return t;
-          const nextStatus = patch.status === 'DISABLED' ? 'DISABLED' : 'AVAILABLE';
-          const nextLifecycle = nextStatus === 'DISABLED' ? 'inactive' : 'active';
-          return { ...t, ...patch, status: nextStatus, lifecycle: nextLifecycle };
-        });
-        return { status: 200, data: { tables } };
-      }
-
-      if (endpoint === '/v1/tables/batch/delete' && opts?.method === 'POST') {
-        tables = tables.filter((t) => t.tableId !== 'tbl-1');
-        return {
-          status: 200,
-          data: {
-            deleted: ['tbl-1'],
-            failed: [{ tableId: 'tbl-2', code: 'TABLE_HAS_ACTIVE_SESSION' }],
-          },
-        };
-      }
 
       if (endpoint === '/v1/tables/tbl-2/qr') {
         return {
@@ -643,120 +611,26 @@ describe('U9 — Modo gestión y control de acceso por rol en /dashboard', () =>
 
     render(<DashboardPage />);
 
-    // Modo gestión visible para MANAGER
-    const toggleMgmtBtn = await screen.findByTestId('management-mode-toggle');
-    expect(toggleMgmtBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(await screen.findByTestId('table-card-tbl-1')).toBeInTheDocument();
+
+    // Sin Modo gestión en dashboard
+    expect(screen.queryByTestId('management-mode-toggle')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Modo gestión/i })).not.toBeInTheDocument();
     expect(screen.queryByTestId('management-mode-toolbar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
 
-    // Activar Modo gestión
-    fireEvent.click(toggleMgmtBtn);
-    expect(toggleMgmtBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('management-mode-toolbar')).toBeInTheDocument();
+    // Botones de gestión visibles para ADMIN/MANAGER: Zonas, Gestión en lote, + Nueva Mesa
+    const zonasBtn = screen.getByRole('button', { name: /^Zonas$/i });
+    const gestionLoteBtn = screen.getByRole('button', { name: /^Gestión en lote$/i });
+    const nuevaMesaBtn = screen.getByRole('button', { name: /\+ Nueva Mesa/i });
+    expect(zonasBtn).toBeInTheDocument();
+    expect(gestionLoteBtn).toBeInTheDocument();
+    expect(nuevaMesaBtn).toBeInTheDocument();
 
-    // 1. Crear en lote con zoneId y capacity obligatorios
-    fireEvent.click(screen.getByRole('button', { name: /Crear en lote/i }));
-    const batchDialog = await screen.findByRole('dialog');
-    fireEvent.change(within(batchDialog).getByLabelText(/Zona/i), {
-      target: { value: 'zone-terraza' },
-    });
-    fireEvent.change(within(batchDialog).getByLabelText(/Capacidad/i), {
-      target: { value: '6' },
-    });
-    fireEvent.change(within(batchDialog).getByLabelText(/Prefijo/i), {
-      target: { value: 'Terraza' },
-    });
-    fireEvent.change(within(batchDialog).getByLabelText(/Cantidad/i), {
-      target: { value: '2' },
-    });
-    fireEvent.change(within(batchDialog).getByLabelText(/Número inicial/i), {
-      target: { value: '1' },
-    });
-    fireEvent.click(within(batchDialog).getByRole('button', { name: /^Crear mesas$/i }));
+    fireEvent.click(gestionLoteBtn);
+    expect(mockPush).toHaveBeenCalledWith('/mesas/gestion');
 
-    await waitFor(() => {
-      expect(lastCreateBatchBody).toEqual({
-        prefix: 'Terraza',
-        count: 2,
-        start: 1,
-        zoneId: 'zone-terraza',
-        capacity: 6,
-      });
-    });
-
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    });
-
-    const cardT1 = await screen.findByTestId('table-card-tbl-t1');
-    const cardT2 = screen.getByTestId('table-card-tbl-t2');
-    expect(cardT1).toHaveTextContent('Terraza 1');
-    expect(cardT1).toHaveTextContent('6 Puestos • Terraza');
-    expect(cardT2).toHaveTextContent('Terraza 2');
-
-    // 2. Seleccionar múltiples mesas y desactivar en lote
-    fireEvent.click(screen.getByLabelText('Seleccionar Terraza 1'));
-    fireEvent.click(screen.getByLabelText('Seleccionar Terraza 2'));
-    const bulkBar = screen.getByRole('region', { name: /Acciones en lote/i });
-    expect(bulkBar).toHaveTextContent(/2 seleccionada\(s\)/i);
-
-    fireEvent.click(within(bulkBar).getByRole('button', { name: /^Desactivar$/i }));
-
-    await waitFor(() => {
-      expect(lastBatchUpdateBody).toEqual({
-        updates: [
-          { tableId: 'tbl-t1', status: 'DISABLED' },
-          { tableId: 'tbl-t2', status: 'DISABLED' },
-        ],
-      });
-    });
-
-    await waitFor(() => {
-      expect(screen.queryByRole('region', { name: /Acciones en lote/i })).not.toBeInTheDocument();
-      expect(screen.getAllByText('Deshabilitada').length).toBeGreaterThanOrEqual(2);
-    });
-
-    // 2b. Edición en lote con BatchEditModal (renombrar + activar)
-    fireEvent.click(screen.getByLabelText('Seleccionar Terraza 1'));
-    fireEvent.click(screen.getByLabelText('Seleccionar Terraza 2'));
-    fireEvent.click(screen.getByRole('button', { name: /Editar \/ Renombrar en lote/i }));
-
-    const batchEditDialog = await screen.findByRole('dialog');
-    fireEvent.change(within(batchEditDialog).getByLabelText(/Prefijo/i), {
-      target: { value: 'Patio' },
-    });
-    fireEvent.change(within(batchEditDialog).getByLabelText(/Número inicial/i), {
-      target: { value: '10' },
-    });
-    fireEvent.click(within(batchEditDialog).getByRole('button', { name: /Aplicar patrón a seleccionadas/i }));
-    fireEvent.click(within(batchEditDialog).getByRole('button', { name: /Marcar todas como Activas/i }));
-    fireEvent.click(within(batchEditDialog).getByRole('button', { name: /Guardar cambios/i }));
-
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(screen.getByTestId('table-card-tbl-t1')).toHaveTextContent('Patio 10');
-      expect(screen.getByTestId('table-card-tbl-t2')).toHaveTextContent('Patio 11');
-    });
-
-    // 3. Seleccionar Mesa 1 (libre) y Mesa 2 (ocupada) -> borrado parcial con 409/failed
-    fireEvent.click(screen.getByLabelText('Seleccionar Mesa 1'));
-    fireEvent.click(screen.getByLabelText('Seleccionar Mesa 2'));
-    fireEvent.click(screen.getByRole('button', { name: /Eliminar seleccionadas/i }));
-
-    const deleteDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(deleteDialog).getByRole('button', { name: /Eliminar mesas/i }));
-
-    const alert = await within(deleteDialog).findByRole('alert');
-    expect(alert).toHaveTextContent(/Mesa 2/i);
-    expect(alert).toHaveTextContent(/Tiene una sesión activa/i);
-
-    fireEvent.click(within(deleteDialog).getByRole('button', { name: /Entendido/i }));
-
-    await waitFor(() => {
-      expect(screen.queryByTestId('table-card-tbl-1')).not.toBeInTheDocument();
-      expect(screen.getByTestId('table-card-tbl-2')).toBeInTheDocument();
-    });
-
-    // 4. QrModal con rotación atómica (POST /v1/tables/:id/qr/rotate)
+    // QrModal con rotación atómica (POST /v1/tables/:id/qr/rotate)
     const card2 = screen.getByTestId('table-card-tbl-2');
     fireEvent.click(within(card2).getByRole('button', { name: /Ver QR/i }));
     const qrDialog = await screen.findByRole('dialog');
@@ -769,7 +643,77 @@ describe('U9 — Modo gestión y control de acceso por rol en /dashboard', () =>
     });
   });
 
-  test('STAFF: ve Resumen y Mesas con acciones operativas (Ocupar, Reservar, Ver QR) pero NO ve Modo gestión ni acciones de gestión', async () => {
+  test('ADMIN: Modal "Gestión de Zonas" usa kit Modal (sin "Editar espacios en el plano") y muestra <Avatar> con foto o iniciales del mesero', async () => {
+    ApiClient.token = makeJwt('ADMIN');
+
+    const zones = [
+      { id: 'zone-terraza', name: 'Terraza', sortOrder: 1, staffIds: ['w-1', 'w-2'] },
+    ];
+    const tables = [
+      {
+        tableId: 'tbl-1',
+        label: '1',
+        capacity: 4,
+        zoneId: 'zone-terraza',
+        status: 'AVAILABLE',
+        lifecycle: 'active',
+        createdAt: '2026-11-30T10:00:00Z',
+      },
+    ];
+    const waiters = [
+      {
+        id: 'w-1',
+        displayName: 'Carlos Mesero',
+        email: 'carlos@resto.com',
+        role: 'WAITER',
+        avatarUrl: '/v1/media/avatars/w-1.png',
+      },
+      {
+        id: 'w-2',
+        displayName: 'Laura Díaz',
+        email: 'laura@resto.com',
+        role: 'WAITER',
+        avatarUrl: null,
+      },
+    ];
+
+    ApiClient.request = jest.fn(async (endpoint: string) => {
+      if (endpoint === '/v1/tables') return tables;
+      if (endpoint === '/v1/zones') return zones;
+      if (endpoint.includes('/v1/reservations')) return [];
+      if (endpoint.includes('/v1/sessions')) return [];
+      if (endpoint === '/v1/tenant/settings') {
+        return { operatingMode: 'hybrid', estimatedPrepMinutes: 18 };
+      }
+      if (endpoint.includes('/v1/orders')) return [];
+      if (endpoint.includes('/v1/service-calls')) return [];
+      if (endpoint === '/v1/identity/users') return waiters;
+      return [];
+    });
+
+    render(<DashboardPage />);
+
+    expect(await screen.findByTestId('table-card-tbl-1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Zonas$/i }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAttribute('data-component', 'modal');
+    expect(within(dialog).getByText('Gestión de Zonas')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /Editar espacios en el plano/i })).not.toBeInTheDocument();
+
+    // Mesero con foto -> <img> dentro de Avatar
+    const carlosImg = within(dialog).getByAltText('Carlos Mesero') as HTMLImageElement;
+    expect(carlosImg.closest('[data-component="avatar"]')).not.toBeNull();
+    expect(carlosImg.getAttribute('src')).toBe('http://localhost:4000/v1/media/avatars/w-1.png');
+
+    // Mesero sin foto -> Avatar con iniciales (LD)
+    const lauraAvatar = within(dialog).getByRole('img', { name: 'Laura Díaz' });
+    expect(lauraAvatar).toHaveAttribute('data-component', 'avatar');
+    expect(lauraAvatar).toHaveTextContent('LD');
+  });
+
+  test('STAFF: ve Resumen y Mesas con acciones operativas (Ocupar, Reservar, Ver QR) pero NO ve Zonas, Gestión en lote, Modo gestión ni acciones de gestión', async () => {
     ApiClient.token = makeJwt('STAFF');
 
     const zones = [{ id: 'zone-salon', name: 'Salón Principal', sortOrder: 1 }];
@@ -820,6 +764,7 @@ describe('U9 — Modo gestión y control de acceso por rol en /dashboard', () =>
     expect(screen.queryByRole('button', { name: /\+ Nueva Mesa/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Crear en lote/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Zonas$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Gestión en lote$/i })).not.toBeInTheDocument();
     expect(within(card1).queryByRole('button', { name: /^Editar$/i })).not.toBeInTheDocument();
     expect(within(card1).queryByRole('button', { name: /^Eliminar$/i })).not.toBeInTheDocument();
     expect(within(card1).queryByRole('checkbox')).not.toBeInTheDocument();

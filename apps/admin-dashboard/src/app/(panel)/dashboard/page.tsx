@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  Avatar,
   BentoCard,
   StatusCard,
   StatusChip,
@@ -14,6 +15,7 @@ import {
   getTableDisplayName,
   formatOrderNumber,
 } from '@packages/ui-components';
+import { Modal } from '@packages/ui-components/modal';
 import {
   TableDTO,
   ZoneDTO,
@@ -23,6 +25,7 @@ import {
   computeOrderOverdue,
 } from '@packages/shared-types';
 import { ApiClient } from '../../../lib/api';
+import { resolveMediaUrl } from '../../../lib/media';
 import {
   fetchTables,
   createTable,
@@ -38,7 +41,6 @@ import {
 import {
   canMutateTables,
   deriveTableLifecycle,
-  updateTablesBatch,
 } from '../../../lib/tablesApi';
 import {
   fetchReservations,
@@ -52,12 +54,7 @@ import {
 } from '../../../lib/api/settings';
 import * as realtime from '../../../lib/realtime';
 import type { TableItem } from '../../../components/mesas/types';
-import { useTableSelection } from '../../../components/mesas/useTableSelection';
-import { BulkActionBar } from '../../../components/mesas/BulkActionBar';
-import { CreateTablesBatchModal } from '../../../components/mesas/CreateTablesBatchModal';
 import { EditTableModal } from '../../../components/mesas/EditTableModal';
-import { BatchEditModal } from '../../../components/mesas/BatchEditModal';
-import { DeleteTablesDialog } from '../../../components/mesas/DeleteTablesDialog';
 import { SalesSummary } from '../../../components/SalesSummary';
 import { QrModal } from '../../../components/mesas/QrModal';
 
@@ -136,15 +133,6 @@ export default function DashboardPage() {
   const [tableFilter, setTableFilter] = useState<'TODAS' | 'LIBRES' | 'OCUPADAS' | 'RESERVADAS'>('TODAS');
   const [zoneFilter, setZoneFilter] = useState<string>('TODAS');
 
-  // Modo gestión (solo ADMIN y MANAGER)
-  const [managementMode, setManagementMode] = useState(false);
-  const effectiveManagementMode = canManage && managementMode;
-  const [showBatchCreateModal, setShowBatchCreateModal] = useState(false);
-  const [showBatchEditModal, setShowBatchEditModal] = useState(false);
-  const [tablesToDelete, setTablesToDelete] = useState<TableItem[]>([]);
-  const [batchBusy, setBatchBusy] = useState(false);
-  const [batchActionError, setBatchActionError] = useState<string | null>(null);
-
   // Notificaciones / Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -175,7 +163,7 @@ export default function DashboardPage() {
   const [editZoneStaffIds, setEditZoneStaffIds] = useState<string[]>([]);
   const [zoneActionError, setZoneActionError] = useState<string | null>(null);
   const [submittingZone, setSubmittingZone] = useState(false);
-  const [availableWaiters, setAvailableWaiters] = useState<Array<{ id: string; displayName?: string; email: string }>>([]);
+  const [availableWaiters, setAvailableWaiters] = useState<Array<{ id: string; displayName?: string; email: string; avatarUrl?: string | null }>>([]);
 
   // Modal Reservas
   const [showReservationModal, setShowReservationModal] = useState(false);
@@ -206,7 +194,6 @@ export default function DashboardPage() {
 
   const createTableModalRef = useRef<HTMLDivElement>(null);
   const deleteTableModalRef = useRef<HTMLDivElement>(null);
-  const zonesModalRef = useRef<HTMLDivElement>(null);
   const reservationModalRef = useRef<HTMLDivElement>(null);
   const moveTableModalRef = useRef<HTMLDivElement>(null);
 
@@ -301,7 +288,8 @@ export default function DashboardPage() {
       if (canMutateTables(ApiClient.token)) {
         ApiClient.request('/v1/identity/users')
           .then((usersRes) => {
-            const list = Array.isArray(usersRes) ? usersRes : (usersRes as any)?.data || [];
+            const rawUsers = Array.isArray(usersRes) ? usersRes : (usersRes as any)?.data;
+            const list = Array.isArray(rawUsers) ? rawUsers : [];
             setAvailableWaiters(list.filter((u: any) => String(u.role || '').toUpperCase() === 'WAITER'));
           })
           .catch(() => {});
@@ -418,13 +406,6 @@ export default function DashboardPage() {
   }, [deletingTable]);
 
   useEffect(() => {
-    if (!showZonesModal) return;
-    const handler = attachModalKeyHandler(zonesModalRef, () => setShowZonesModal(false));
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [showZonesModal]);
-
-  useEffect(() => {
     if (!showReservationModal) return;
     const handler = attachModalKeyHandler(reservationModalRef, () => setShowReservationModal(false));
     window.addEventListener('keydown', handler);
@@ -496,25 +477,6 @@ export default function DashboardPage() {
     });
   }, [tables, activeSessionTableIds, todayReservedTableIds, zones, orders]);
 
-  // Selección múltiple para Modo gestión
-  const tableItems = useMemo<TableItem[]>(
-    () =>
-      tables.map((t) => ({
-        ...t,
-        createdAt: t.createdAt || '',
-      })),
-    [tables]
-  );
-
-  const {
-    isSelected,
-    toggleOne,
-    clearSelection,
-    toggleAllVisible,
-    selectedCount,
-    selectedTables,
-  } = useTableSelection(tableItems);
-
   // Métricas para tarjetas superiores
   const metrics = useMemo(() => {
     const occupiedCount = enrichedTables.filter((t) => t.effectiveStatus === 'OCUPADA').length;
@@ -538,14 +500,6 @@ export default function DashboardPage() {
       return matchesStatus && matchesZone;
     });
   }, [enrichedTables, tableFilter, zoneFilter]);
-
-  const visibleTableIds = useMemo(
-    () => filteredTables.map((t) => t.tableId),
-    [filteredTables]
-  );
-
-  const allVisibleSelected =
-    visibleTableIds.length > 0 && visibleTableIds.every((id) => isSelected(id));
 
   // Active orders count for KPI delta / operational metrics
   const activeOrders = useMemo(() => {
@@ -716,41 +670,6 @@ export default function DashboardPage() {
       return !isOccupied && !isCurrent && !isDisabled;
     });
   }, [tables, activeSessionTableIds, movingTableData]);
-
-  // Acciones de gestión (solo A/M)
-  const handleToggleManagementMode = () => {
-    if (!canManage) return;
-    setManagementMode((prev) => {
-      if (prev) {
-        clearSelection();
-        setBatchActionError(null);
-      }
-      return !prev;
-    });
-  };
-
-  const handleQuickBatchStatus = async (status: 'AVAILABLE' | 'DISABLED') => {
-    if (!canManage || selectedTables.length === 0 || batchBusy) return;
-    setBatchBusy(true);
-    setBatchActionError(null);
-    try {
-      await updateTablesBatch(
-        selectedTables.map((t) => ({ tableId: t.tableId, status }))
-      );
-      const count = selectedTables.length;
-      await loadAllData({ silent: true });
-      clearSelection();
-      showToast(
-        status === 'AVAILABLE'
-          ? `${count} mesa(s) activadas`
-          : `${count} mesa(s) deshabilitadas`
-      );
-    } catch (err: any) {
-      setBatchActionError(err?.message || 'Error al actualizar mesas en lote');
-    } finally {
-      setBatchBusy(false);
-    }
-  };
 
   // CRUD Mesas individual
   const handleOpenCreateTable = () => {
@@ -1411,39 +1330,13 @@ export default function DashboardPage() {
               {/* Controles de gestión (solo ADMIN y MANAGER) */}
               {canManage && (
                 <>
-                  <button
-                    type="button"
-                    data-testid="management-mode-toggle"
-                    aria-pressed={effectiveManagementMode}
-                    onClick={handleToggleManagementMode}
-                    style={{
-                      padding: '8px 14px',
-                      backgroundColor: effectiveManagementMode
-                        ? 'var(--bento-accent-strong)'
-                        : 'var(--bento-card-bg-solid)',
-                      color: effectiveManagementMode
-                        ? 'var(--bento-card-bg-solid)'
-                        : 'var(--bento-text)',
-                      border: effectiveManagementMode
-                        ? '1px solid var(--bento-accent-strong)'
-                        : '1px solid var(--bento-border)',
-                      borderRadius: 'var(--bento-pill-radius)',
-                      fontSize: '0.8125rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      minHeight: '36px',
-                      fontFamily: 'var(--bento-font-body)',
-                    }}
-                  >
-                    Modo gestión
-                  </button>
-
+                  {/* Botón Gestión Zonas */}
                   <button
                     type="button"
                     onClick={() => setShowZonesModal(true)}
                     style={{
                       padding: '8px 14px',
-                      backgroundColor: 'var(--bento-card-bg-solid)',
+                      backgroundColor: 'rgba(255,255,255,0.7)',
                       color: 'var(--bento-text)',
                       border: '1px solid var(--bento-border)',
                       borderRadius: 'var(--bento-pill-radius)',
@@ -1456,6 +1349,25 @@ export default function DashboardPage() {
                     Zonas
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => router.push('/mesas/gestion')}
+                    style={{
+                      padding: '8px 14px',
+                      backgroundColor: 'rgba(255,255,255,0.7)',
+                      color: 'var(--bento-text)',
+                      border: '1px solid var(--bento-border)',
+                      borderRadius: 'var(--bento-pill-radius)',
+                      fontSize: '0.8125rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      minHeight: '36px',
+                    }}
+                  >
+                    Gestión en lote
+                  </button>
+
+                  {/* Botón Nueva Mesa */}
                   <button
                     type="button"
                     onClick={handleOpenCreateTable}
@@ -1478,108 +1390,6 @@ export default function DashboardPage() {
               )}
             </div>
           </div>
-
-          {/* Barra de herramientas de Modo gestión (solo A/M) */}
-          {effectiveManagementMode && (
-            <div
-              data-testid="management-mode-toolbar"
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '12px',
-                padding: '12px 16px',
-                marginBottom: '16px',
-                backgroundColor: 'var(--bento-card-bg)',
-                borderRadius: 'var(--bento-inner-radius)',
-                border: '1px solid var(--bento-border)',
-              }}
-            >
-              <span
-                style={{
-                  fontSize: '0.85rem',
-                  fontWeight: 600,
-                  color: 'var(--bento-text-strong)',
-                }}
-              >
-                Modo gestión activo: selecciona mesas para editarlas o eliminarlas en lote
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                {filteredTables.length > 0 && selectedCount === 0 && (
-                  <button
-                    type="button"
-                    onClick={() => toggleAllVisible(visibleTableIds)}
-                    style={{
-                      minHeight: '36px',
-                      padding: '0 14px',
-                      backgroundColor: 'var(--bento-card-bg-solid)',
-                      color: 'var(--bento-text)',
-                      border: '1px solid var(--bento-border)',
-                      borderRadius: 'var(--bento-pill-radius)',
-                      fontSize: '0.8125rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      fontFamily: 'var(--bento-font-body)',
-                    }}
-                  >
-                    Seleccionar todas
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowBatchCreateModal(true)}
-                  style={{
-                    minHeight: '36px',
-                    padding: '0 14px',
-                    backgroundColor: 'var(--bento-primary)',
-                    color: 'var(--bento-card-bg-solid)',
-                    border: '1px solid var(--bento-primary)',
-                    borderRadius: 'var(--bento-pill-radius)',
-                    fontSize: '0.8125rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    fontFamily: 'var(--bento-font-body)',
-                  }}
-                >
-                  Crear en lote
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Barra de acciones en lote */}
-          {effectiveManagementMode && selectedCount > 0 && (
-            <BulkActionBar
-              selectedCount={selectedCount}
-              totalCount={visibleTableIds.length}
-              allSelected={allVisibleSelected}
-              busy={batchBusy}
-              onToggleSelectAll={() => toggleAllVisible(visibleTableIds)}
-              onClearSelection={clearSelection}
-              onActivateSelected={() => handleQuickBatchStatus('AVAILABLE')}
-              onDeactivateSelected={() => handleQuickBatchStatus('DISABLED')}
-              onBatchEditSelected={() => setShowBatchEditModal(true)}
-              onDeleteSelected={() => setTablesToDelete(selectedTables)}
-            />
-          )}
-
-          {batchActionError && (
-            <div
-              role="alert"
-              style={{
-                padding: '10px 14px',
-                backgroundColor: 'var(--bento-note-item-bg)',
-                color: 'var(--bento-status-occupied-text)',
-                border: '1px solid var(--bento-status-occupied)',
-                borderRadius: 'var(--bento-inner-radius)',
-                marginBottom: '16px',
-                fontSize: '0.875rem',
-              }}
-            >
-              {batchActionError}
-            </div>
-          )}
 
           {/* Grid de Mesas */}
           {filteredTables.length === 0 ? (
@@ -1624,7 +1434,6 @@ export default function DashboardPage() {
                     : ('neutral' as const);
 
                 const tableTitle = formatTableDisplayTitle(t.label);
-                const selected = effectiveManagementMode && isSelected(t.tableId);
 
                 return (
                   <StatusCard
@@ -1643,7 +1452,6 @@ export default function DashboardPage() {
                       backgroundColor: 'rgba(255, 255, 255, 0.75)',
                       borderRadius: 'var(--bento-card-radius)',
                       padding: '16px',
-                      ...(selected ? { border: '2px solid var(--bento-primary)' } : {}),
                       boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
                       display: 'flex',
                       flexDirection: 'column',
@@ -1655,14 +1463,6 @@ export default function DashboardPage() {
                       {/* Cabecera tarjeta */}
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '4px', gap: '8px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          {effectiveManagementMode && (
-                            <input
-                              type="checkbox"
-                              checked={selected}
-                              onChange={() => toggleOne(t.tableId)}
-                              aria-label={`Seleccionar ${tableTitle}`}
-                            />
-                          )}
                           <span style={{ fontSize: '1.125rem', fontWeight: 600, color: 'var(--bento-text)' }}>
                             {tableTitle}
                           </span>
@@ -2258,21 +2058,6 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* MODAL: Crear Mesas en Lote (solo A/M) */}
-      {canManage && (
-        <CreateTablesBatchModal
-          open={showBatchCreateModal}
-          existingTables={tableItems}
-          zones={zones}
-          defaultZoneId={zoneFilter !== 'TODAS' ? zoneFilter : zones[0]?.id}
-          onClose={() => setShowBatchCreateModal(false)}
-          onSuccess={async (created) => {
-            showToast(`${created.length} mesa(s) creadas`);
-            await loadAllData({ silent: true });
-          }}
-        />
-      )}
-
       {/* MODAL: Editar Mesa Individual (solo A/M) */}
       {canManage && (
         <EditTableModal
@@ -2282,41 +2067,6 @@ export default function DashboardPage() {
           onSuccess={async (updated) => {
             showToast(`Mesa ${updated.label} actualizada`);
             await loadAllData({ silent: true });
-          }}
-        />
-      )}
-
-      {/* MODAL: Editar / Renombrar Mesas en Lote (solo A/M) */}
-      {canManage && (
-        <BatchEditModal
-          open={showBatchEditModal}
-          tables={selectedTables}
-          zones={zones}
-          onClose={() => setShowBatchEditModal(false)}
-          onSuccess={async (updated) => {
-            showToast(`${updated.length} mesa(s) actualizadas`);
-            clearSelection();
-            await loadAllData({ silent: true });
-          }}
-        />
-      )}
-
-      {/* MODAL: Eliminar Mesas en Lote (solo A/M) */}
-      {canManage && (
-        <DeleteTablesDialog
-          open={tablesToDelete.length > 0}
-          tablesToDelete={tablesToDelete}
-          occupiedTableIds={activeSessionTableIds}
-          reservedTableIds={todayReservedTableIds}
-          onClose={() => setTablesToDelete([])}
-          onCompleted={async (res) => {
-            await loadAllData({ silent: true });
-            if (res.deleted.length > 0) {
-              showToast(`${res.deleted.length} mesa(s) eliminadas`);
-            }
-            if (res.failed.length === 0) {
-              clearSelection();
-            }
           }}
         />
       )}
@@ -2433,53 +2183,7 @@ export default function DashboardPage() {
 
       {/* MODAL: Gestionar Zonas (solo A/M) */}
       {canManage && showZonesModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-zones-title"
-          ref={zonesModalRef}
-          tabIndex={-1}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '16px',
-          }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowZonesModal(false);
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: 'var(--bento-card-bg-solid)',
-              borderRadius: 'var(--bento-card-radius)',
-              width: '100%',
-              maxWidth: '500px',
-              padding: '28px',
-              boxShadow: 'var(--bento-card-shadow)',
-              border: '1px solid var(--bento-border)',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h3 id="modal-zones-title" style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600, color: 'var(--bento-text-strong)' }}>
-                Gestión de Zonas
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowZonesModal(false)}
-                style={{ background: 'none', border: 'none', fontSize: '1.25rem', cursor: 'pointer', color: 'var(--bento-text-secondary)' }}
-              >
-                ✕
-              </button>
-            </div>
-
+        <Modal open title={'Gestión de Zonas'} onClose={() => setShowZonesModal(false)} footer={<></>}>
             {zoneActionError && (
               <div role="alert" style={{ color: 'var(--bento-status-occupied-text)', fontSize: '0.8125rem', marginBottom: '12px' }}>
                 {zoneActionError}
@@ -2692,19 +2396,24 @@ export default function DashboardPage() {
                             {z.staffIds && z.staffIds.length > 0 ? (
                               z.staffIds.map((sid) => {
                                 const w = availableWaiters.find((u) => u.id === sid);
+                                const waiterLabel = w?.displayName || w?.email || sid;
                                 return (
                                   <span
                                     key={sid}
                                     style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '6px',
                                       fontSize: '0.6875rem',
-                                      padding: '2px 6px',
+                                      padding: '2px 8px 2px 3px',
                                       borderRadius: 'var(--bento-pill-radius)',
                                       backgroundColor: 'var(--bento-card-bg-solid)',
                                       color: 'var(--bento-text)',
                                       fontWeight: 500,
                                     }}
                                   >
-                                    👤 {w?.displayName || w?.email || sid}
+                                    <Avatar name={waiterLabel} src={resolveMediaUrl(w?.avatarUrl)} size={24} />
+                                    <span>{waiterLabel}</span>
                                   </span>
                                 );
                               })
@@ -2753,8 +2462,7 @@ export default function DashboardPage() {
                 );
               })}
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* MODAL: Nueva Reserva */}

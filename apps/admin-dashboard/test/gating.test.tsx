@@ -4,7 +4,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import PanelShell from '../src/app/(panel)/PanelShell';
 import TerminalShell from '../src/app/(terminal)/TerminalShell';
 import { ApiClient } from '../src/lib/api';
-import { getUserRole, isRouteAllowedForRole } from '../src/lib/auth';
+import { getHomeRouteForRole, getUserRole, isRouteAllowedForRole } from '../src/lib/auth';
 
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
@@ -366,6 +366,89 @@ describe('U6 [R2] + H4/H5: Gating por rol desde JWT y perfiles de terminal', () 
           expect(mockReplace).toHaveBeenCalledWith(c.expectedRedirect);
         });
         expect(screen.queryByText('Monitor Secreto')).not.toBeInTheDocument();
+        unmount();
+      }
+    });
+  });
+
+  describe('U4 (Entrega 2): Gating de /mesas/gestion por rol', () => {
+    test('ADMIN y MANAGER pueden acceder a /mesas/gestion en PanelShell', async () => {
+      for (const role of ['ADMIN', 'MANAGER'] as const) {
+        mockReplace.mockClear();
+        currentPathname = '/mesas/gestion';
+        ApiClient.token = makeJwt(role);
+        localStorage.setItem(
+          'resto_user',
+          JSON.stringify({ id: `u-${role}`, displayName: `Jefe ${role}`, role })
+        );
+
+        expect(isRouteAllowedForRole('/mesas/gestion', role)).toBe(true);
+
+        const { unmount } = render(
+          <PanelShell>
+            <div>Gestión en Lote {role}</div>
+          </PanelShell>
+        );
+
+        await waitFor(() => {
+          expect(screen.getByText(`Gestión en Lote ${role}`)).toBeInTheDocument();
+        });
+        expect(mockReplace).not.toHaveBeenCalled();
+        unmount();
+      }
+    });
+
+    test('STAFF NO tiene acceso a /mesas/gestion (mantiene /mesas) y PanelShell redirige usando su ruta hogar', async () => {
+      currentPathname = '/mesas/gestion';
+      ApiClient.token = makeJwt('STAFF');
+      localStorage.setItem(
+        'resto_user',
+        JSON.stringify({ id: 'u-s', displayName: 'Operador Staff', role: 'STAFF' })
+      );
+
+      expect(isRouteAllowedForRole('/mesas', 'STAFF')).toBe(true);
+      expect(isRouteAllowedForRole('/mesas/gestion', 'STAFF')).toBe(false);
+
+      render(
+        <PanelShell>
+          <div>Gestión en Lote Restringida</div>
+        </PanelShell>
+      );
+
+      await waitFor(() => {
+        expect(mockReplace).toHaveBeenCalledWith(getHomeRouteForRole('STAFF'));
+      });
+      expect(screen.queryByText('Gestión en Lote Restringida')).not.toBeInTheDocument();
+    });
+
+    test('WAITER, CASHIER y MONITOR en /mesas/gestion redirigen a sus terminales respectivos', async () => {
+      const cases = [
+        { role: 'WAITER' as const, target: '/terminal-mesero' },
+        { role: 'CASHIER' as const, target: '/terminal-caja' },
+        { role: 'MONITOR' as const, target: '/monitor' },
+      ];
+
+      for (const c of cases) {
+        mockReplace.mockClear();
+        currentPathname = '/mesas/gestion';
+        ApiClient.token = makeJwt(c.role);
+        localStorage.setItem(
+          'resto_user',
+          JSON.stringify({ id: `u-${c.role}`, displayName: c.role, role: c.role })
+        );
+
+        expect(isRouteAllowedForRole('/mesas/gestion', c.role)).toBe(false);
+
+        const { unmount } = render(
+          <PanelShell>
+            <div>Gestión en Lote Restringida</div>
+          </PanelShell>
+        );
+
+        await waitFor(() => {
+          expect(mockReplace).toHaveBeenCalledWith(c.target);
+        });
+        expect(screen.queryByText('Gestión en Lote Restringida')).not.toBeInTheDocument();
         unmount();
       }
     });
