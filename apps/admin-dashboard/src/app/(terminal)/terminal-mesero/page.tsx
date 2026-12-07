@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  BentoCard,
+  StatusCard,
   Button,
   StatusChip,
   TabsPill,
@@ -742,8 +742,9 @@ export default function TerminalMeseroPage() {
       {/* 4. Lista de Tarjetas de Mesa (Móvil First) */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem' }}>
         {enrichedTables.map((t) => (
-          <BentoCard
+          <StatusCard
             key={t.tableId}
+            status={t.statusTone === 'warning' ? 'reserved' : t.statusTone === 'error' ? 'occupied' : 'available'}
             style={{
               display: 'flex',
               flexDirection: 'column',
@@ -858,7 +859,7 @@ export default function TerminalMeseroPage() {
                 </>
               )}
             </div>
-          </BentoCard>
+          </StatusCard>
         ))}
       </div>
 

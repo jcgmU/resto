@@ -178,4 +178,64 @@ describe('U8: Terminal de Mesero Móvil-First (R6 Asignación por Zona, Llamadas
       expect(screen.queryByText(/solicitando la cuenta/i)).not.toBeInTheDocument();
     });
   });
+
+  test('5. Tarjetas de mesa renderizan StatusCard con data-status según estado (warning->reserved, error->occupied, resto->available)', async () => {
+    const tablesForStatus = [
+      { tableId: 'tbl-1', label: '1', capacity: 4, zoneId: 'zone-terraza', status: 'AVAILABLE' as const },
+      { tableId: 'tbl-2', label: '2', capacity: 4, zoneId: 'zone-terraza', status: 'AVAILABLE' as const },
+      { tableId: 'tbl-3', label: '3', capacity: 2, zoneId: 'zone-terraza', status: 'AVAILABLE' as const },
+    ];
+    const sessionsForStatus = [
+      { sessionId: 'sess-1', tableId: 'tbl-1', status: 'active' },
+      { sessionId: 'sess-2', tableId: 'tbl-2', status: 'active' },
+    ];
+    const callsForStatus = [
+      {
+        callId: 'call-1',
+        id: 'call-1',
+        tenantId: 'tenant-demo',
+        tableId: 'tbl-1',
+        type: 'BILL_REQUEST',
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      },
+    ];
+
+    const jsonResponse = (data: any) => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => data,
+    });
+
+    global.fetch = jest.fn().mockImplementation((url: string) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/v1/zones')) return Promise.resolve(jsonResponse(sampleZones));
+      if (urlStr.includes('/v1/tables')) return Promise.resolve(jsonResponse(tablesForStatus));
+      if (urlStr.includes('/v1/sessions?status=active')) return Promise.resolve(jsonResponse(sessionsForStatus));
+      if (urlStr.includes('/v1/service-calls')) return Promise.resolve(jsonResponse(callsForStatus));
+      if (urlStr.includes('/v1/orders')) return Promise.resolve(jsonResponse([]));
+      if (urlStr.includes('/v1/tenant/settings')) {
+        return Promise.resolve(jsonResponse({ operatingMode: 'hybrid', estimatedPrepMinutes: 18 }));
+      }
+      if (urlStr.includes('/v1/graphql')) {
+        return Promise.resolve(jsonResponse({ data: { categories: [], products: [] } }));
+      }
+      return Promise.resolve(jsonResponse({}));
+    }) as any;
+
+    render(<TerminalMeseroPage />);
+
+    expect(await screen.findByText('Mesa 1')).toBeInTheDocument();
+    expect(screen.getByText('Mesa 2')).toBeInTheDocument();
+    expect(screen.getByText('Mesa 3')).toBeInTheDocument();
+
+    const card1 = screen.getByText('Mesa 1').closest('[data-component="status-card"]');
+    const card2 = screen.getByText('Mesa 2').closest('[data-component="status-card"]');
+    const card3 = screen.getByText('Mesa 3').closest('[data-component="status-card"]');
+
+    expect(card1).toHaveAttribute('data-status', 'reserved');
+    expect(card2).toHaveAttribute('data-status', 'occupied');
+    expect(card3).toHaveAttribute('data-status', 'available');
+  });
 });

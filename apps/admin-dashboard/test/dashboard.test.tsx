@@ -835,3 +835,63 @@ describe('U9 — Modo gestión y control de acceso por rol en /dashboard', () =>
     expect(within(qrDialog).queryByRole('button', { name: /Rotar QR/i })).not.toBeInTheDocument();
   });
 });
+
+describe('Tarjetas de estado (StatusCard) en /dashboard', () => {
+  const originalRequest = ApiClient.request;
+
+  beforeEach(() => {
+    ApiClient.token = makeJwt('ADMIN');
+  });
+
+  afterEach(() => {
+    ApiClient.request = originalRequest;
+  });
+
+  test('Tarjetas KPI 1, 2, 4 y tarjetas del plano de mesas usan StatusCard con el data-status esperado', async () => {
+    const mockTables = [
+      { tableId: 't-occ', label: '1', capacity: 4, zoneId: 'z-1', status: 'OCCUPIED', lifecycle: 'active' },
+      { tableId: 't-free', label: '2', capacity: 2, zoneId: 'z-1', status: 'AVAILABLE', lifecycle: 'active' },
+      { tableId: 't-res', label: '3', capacity: 6, zoneId: 'z-1', status: 'RESERVED', lifecycle: 'active' },
+      { tableId: 't-dis', label: '4', capacity: 4, zoneId: 'z-1', status: 'DISABLED', lifecycle: 'inactive' },
+    ];
+
+    ApiClient.request = jest.fn(async (endpoint: string) => {
+      if (endpoint === '/v1/tables') return mockTables;
+      if (endpoint === '/v1/zones') return [{ id: 'z-1', name: 'Salón Principal', sortOrder: 1 }];
+      if (endpoint.includes('/v1/reservations')) return [];
+      if (endpoint.includes('/v1/sessions')) return [{ tableId: 't-occ', status: 'active' }];
+      if (endpoint === '/v1/tenant/settings') return { operatingMode: 'hybrid', estimatedPrepMinutes: 18 };
+      if (endpoint.includes('/v1/orders')) {
+        return [{ id: 'o-late', tableId: 't-occ', status: 'IN_KITCHEN', overdue: true, total: 20000 }];
+      }
+      if (endpoint.includes('/v1/service-calls')) return [];
+      return [];
+    });
+
+    render(<DashboardPage />);
+
+    expect(await screen.findByText('Resumen Operativo')).toBeInTheDocument();
+
+    // Tarjetas KPI 1, 2, 4 -> StatusCard
+    const card1 = screen.getByText('Mesas Ocupadas').closest('[data-component="status-card"]');
+    const card2 = screen.getByText('Disponibilidad').closest('[data-component="status-card"]');
+    const card3 = screen.getByText('Tiempo Límite Estimado').closest('[data-component="bento-card"]');
+    const card4 = screen.getByTestId('overdue-orders-card');
+
+    expect(card1).toHaveAttribute('data-status', 'occupied');
+    expect(card2).toHaveAttribute('data-status', 'available');
+    expect(card3).not.toBeNull();
+    expect(card4).toHaveAttribute('data-component', 'status-card');
+    expect(card4).toHaveAttribute('data-status', 'occupied');
+
+    // Tarjetas del plano de mesas -> StatusCard
+    expect(screen.getByTestId('table-card-t-occ')).toHaveAttribute('data-component', 'status-card');
+    expect(screen.getByTestId('table-card-t-occ')).toHaveAttribute('data-status', 'occupied');
+    expect(screen.getByTestId('table-card-t-free')).toHaveAttribute('data-component', 'status-card');
+    expect(screen.getByTestId('table-card-t-free')).toHaveAttribute('data-status', 'available');
+    expect(screen.getByTestId('table-card-t-res')).toHaveAttribute('data-component', 'status-card');
+    expect(screen.getByTestId('table-card-t-res')).toHaveAttribute('data-status', 'reserved');
+    expect(screen.getByTestId('table-card-t-dis')).toHaveAttribute('data-component', 'status-card');
+    expect(screen.getByTestId('table-card-t-dis')).toHaveAttribute('data-status', 'neutral');
+  });
+});

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { OrderDTO } from '@packages/shared-types';
-import { BentoCard, ProgressNodes, StatusChip, ORDER_STATUS_LABELS, formatOrderNumber } from '@packages/ui-components';
+import { StatusCard, ProgressNodes, StatusChip, ORDER_STATUS_LABELS, formatOrderNumber } from '@packages/ui-components';
 import { PwaApiClient } from '../../lib/api';
 
 export interface OrderConfirmationCardProps {
@@ -92,6 +92,15 @@ export function OrderConfirmationCard({
   const statusInfo = mapOrderStatusToProgress(currentOrder.status);
   const isPaidViaCheckout =
     currentOrder.status === 'CANCELLED' && currentOrder.cancelReason === 'checkout';
+  const effectiveTone = isPaidViaCheckout ? 'ok' : statusInfo.chipTone;
+  const cardStatus =
+    effectiveTone === 'error'
+      ? 'occupied'
+      : effectiveTone === 'warning'
+      ? 'reserved'
+      : effectiveTone === 'ok'
+      ? 'available'
+      : 'neutral';
 
   // Polling silencioso cada ~5s a getOrder(order.id), deteniéndose en estados terminales
   useEffect(() => {
@@ -116,7 +125,8 @@ export function OrderConfirmationCard({
   }, [currentOrder.id, statusInfo.isTerminal, pollIntervalMs]);
 
   return (
-    <BentoCard
+    <StatusCard
+      status={cardStatus}
       style={{
         padding: 'var(--bento-spacing-md)',
         display: 'flex',
@@ -265,6 +275,6 @@ export function OrderConfirmationCard({
           Pedido cancelado
         </div>
       )}
-    </BentoCard>
+    </StatusCard>
   );
 }

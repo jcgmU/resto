@@ -43,10 +43,12 @@ describe('Test G: SalesSummary (/v1/reports/sales/today)', () => {
     expect(screen.getByText('Ticket Promedio')).toBeInTheDocument();
 
     const formatted = formatCOP('10000.00');
-    const totalCard = screen.getByText('Ventas del Día').closest('[data-component="bento-card"]');
-    const avgCard = screen.getByText('Ticket Promedio').closest('[data-component="bento-card"]');
+    const totalCard = screen.getByText('Ventas del Día').closest('[data-component="status-card"]');
+    const avgCard = screen.getByText('Ticket Promedio').closest('[data-component="status-card"]');
     expect(totalCard).not.toBeNull();
     expect(avgCard).not.toBeNull();
+    expect(totalCard).toHaveAttribute('data-status', 'neutral');
+    expect(avgCard).toHaveAttribute('data-status', 'neutral');
     expect(totalCard?.textContent).toContain(formatted);
     expect(avgCard?.textContent).toContain(formatted);
 
@@ -92,8 +94,10 @@ describe('Test G: SalesSummary (/v1/reports/sales/today)', () => {
       expect(requestMock).toHaveBeenCalledTimes(2);
     });
     expect(await screen.findByText('Ventas del Día')).toBeInTheDocument();
-    const totalCard = screen.getByText('Ventas del Día').closest('[data-component="bento-card"]');
-    const avgCard = screen.getByText('Ticket Promedio').closest('[data-component="bento-card"]');
+    const totalCard = screen.getByText('Ventas del Día').closest('[data-component="status-card"]');
+    const avgCard = screen.getByText('Ticket Promedio').closest('[data-component="status-card"]');
+    expect(totalCard).toHaveAttribute('data-status', 'neutral');
+    expect(avgCard).toHaveAttribute('data-status', 'neutral');
     expect(totalCard?.textContent).toContain(formatCOP('25000.00'));
     expect(avgCard?.textContent).toContain(formatCOP('12500.00'));
   });
@@ -159,8 +163,10 @@ describe('Test G: SalesSummary (/v1/reports/sales/today)', () => {
     });
 
     expect(await screen.findByText('Ventas del Día')).toBeInTheDocument();
-    const totalCard = screen.getByText('Ventas del Día').closest('[data-component="bento-card"]');
-    const avgCard = screen.getByText('Ticket Promedio').closest('[data-component="bento-card"]');
+    const totalCard = screen.getByText('Ventas del Día').closest('[data-component="status-card"]');
+    const avgCard = screen.getByText('Ticket Promedio').closest('[data-component="status-card"]');
+    expect(totalCard).toHaveAttribute('data-status', 'neutral');
+    expect(avgCard).toHaveAttribute('data-status', 'neutral');
     expect(totalCard?.textContent).toContain(formatCOP('50000.00'));
     expect(avgCard?.textContent).toContain(formatCOP('25000.00'));
 

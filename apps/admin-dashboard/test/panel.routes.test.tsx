@@ -146,11 +146,11 @@ describe('U10/U12: Rutas del panel en Suite (Dashboard, Ajustes, Pagos, Menú, K
         expect(screen.getByText('3')).toBeInTheDocument();
       });
 
-      // Suite usa BentoCard y KpiDelta (sin .glass legado)
+      // Suite usa BentoCard, StatusCard y KpiDelta (sin .glass legado)
       expect(container.querySelectorAll('[data-component="bento-card"]').length).toBeGreaterThanOrEqual(4);
       const kpis = container.querySelectorAll('[data-component="kpi-delta"]');
       expect(kpis.length).toBeGreaterThanOrEqual(2);
-      expect(kpis[0].closest('[data-component="bento-card"]')).not.toBeNull();
+      expect(kpis[0].closest('[data-component="status-card"]')).not.toBeNull();
       expect(container.querySelector('.glass')).toBeNull();
 
       // Modo de Operación

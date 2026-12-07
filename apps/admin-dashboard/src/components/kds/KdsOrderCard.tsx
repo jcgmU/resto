@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
-  BentoCard,
+  StatusCard,
   KpiValue,
   ORDER_STATUS_LABELS,
   formatOrderNumber,
@@ -77,15 +77,6 @@ export function KdsOrderCard({
     ratio >= 1;
   const isWarning = ratio >= 0.75 && !isOverdue;
 
-  // Colores dinámicos SLA (REF-2): Verde (< 75%), Ámbar (>= 75% y < 100%), Rojo (>= 100% o overdue)
-  const slaColor = isOverdue
-    ? 'var(--bento-status-occupied)'
-    : isWarning
-    ? 'var(--bento-status-reserved)'
-    : 'var(--bento-status-available)';
-  const slaTone = isOverdue ? 'destructive' : isWarning ? 'warning' : 'ok';
-  const slaColorName = isOverdue ? 'red' : isWarning ? 'amber' : 'green';
-
   const handleDelayClick = async (extraMinutes: number) => {
     const currentDelay = order.delayMinutes || 0;
     const nextDelay = currentDelay + extraMinutes;
@@ -124,7 +115,10 @@ export function KdsOrderCard({
   };
 
   return (
-    <BentoCard
+    <StatusCard
+      status={isOverdue ? 'occupied' : isWarning ? 'reserved' : 'available'}
+      variant="progress"
+      progress={ratio}
       style={{
         position: 'relative',
         overflow: 'hidden',
@@ -135,31 +129,6 @@ export function KdsOrderCard({
         gap: '12px',
       }}
     >
-      {/* Barra de Progreso SLA (REF-2) */}
-      <div
-        data-testid="sla-bar-track"
-        style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          width: '100%',
-          height: '6px',
-          backgroundColor: 'rgba(0, 0, 0, 0.05)',
-        }}
-      >
-        <div
-          data-testid="sla-bar"
-          data-sla-tone={slaTone}
-          data-sla-color={slaColorName}
-          style={{
-            height: '100%',
-            width: `${Math.min(100, Math.round(ratio * 100))}%`,
-            backgroundColor: slaColor,
-            transition: 'width 0.3s ease, background-color 0.3s ease',
-          }}
-        />
-      </div>
-
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '4px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
           <div>
@@ -501,6 +470,6 @@ export function KdsOrderCard({
           </button>
         </div>
       )}
-    </BentoCard>
+    </StatusCard>
   );
 }

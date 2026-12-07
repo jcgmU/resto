@@ -3,6 +3,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation';
 import {
   BentoCard,
+  StatusCard,
   StatusChip,
   TabsPill,
   Skeleton,
@@ -1089,9 +1090,10 @@ export default function DashboardPage() {
           }}
         >
           {/* Tarjeta 1: Mesas Ocupadas */}
-          <BentoCard
+          <StatusCard
+            status="occupied"
             style={{
-              backgroundColor: 'var(--bento-card-bg)',
+              backgroundColor: 'rgba(255, 255, 255, 0.65)',
               padding: '24px',
               position: 'relative',
               overflow: 'hidden',
@@ -1101,16 +1103,6 @@ export default function DashboardPage() {
               justifyContent: 'space-between',
             }}
           >
-            <div
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                width: '6px',
-                height: '100%',
-                backgroundColor: 'var(--bento-status-occupied)',
-              }}
-            />
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <div>
                 <p style={{ margin: 0, fontSize: '0.875rem', fontWeight: 600, color: 'var(--bento-text-muted)' }}>
@@ -1143,12 +1135,13 @@ export default function DashboardPage() {
                 }
               />
             </div>
-          </BentoCard>
+          </StatusCard>
 
           {/* Tarjeta 2: Mesas Libres y Reservadas (Disponibilidad) */}
-          <BentoCard
+          <StatusCard
+            status="available"
             style={{
-              backgroundColor: 'var(--bento-card-bg)',
+              backgroundColor: 'rgba(255, 255, 255, 0.65)',
               padding: '24px',
               position: 'relative',
               overflow: 'hidden',
@@ -1158,16 +1151,6 @@ export default function DashboardPage() {
               justifyContent: 'space-between',
             }}
           >
-            <div
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                width: '6px',
-                height: '100%',
-                backgroundColor: 'var(--bento-status-available)',
-              }}
-            />
             <p style={{ margin: 0, fontSize: '0.875rem', fontWeight: 600, color: 'var(--bento-text-muted)' }}>
               Disponibilidad
             </p>
@@ -1190,7 +1173,7 @@ export default function DashboardPage() {
               trend={activeOrdersCount > 0 ? 'up' : 'neutral'}
               context="en preparación y sala"
             />
-          </BentoCard>
+          </StatusCard>
 
           {/* Tarjeta 3: Tiempo Límite Estimado (SLA) interactivo */}
           <BentoCard
@@ -1256,10 +1239,11 @@ export default function DashboardPage() {
           </BentoCard>
 
           {/* Tarjeta 4: Pedidos Demorados (N20) */}
-          <BentoCard
+          <StatusCard
+            status={overdueOrders.length > 0 ? 'occupied' : 'available'}
             data-testid="overdue-orders-card"
             style={{
-              backgroundColor: 'var(--bento-card-bg)',
+              backgroundColor: 'rgba(255, 255, 255, 0.65)',
               padding: '24px',
               position: 'relative',
               overflow: 'hidden',
@@ -1269,16 +1253,6 @@ export default function DashboardPage() {
               justifyContent: 'space-between',
             }}
           >
-            <div
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                width: '6px',
-                height: '100%',
-                backgroundColor: overdueOrders.length > 0 ? 'var(--bento-status-occupied)' : 'var(--bento-status-available)',
-              }}
-            />
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <div>
                 <p style={{ margin: 0, fontSize: '0.875rem', fontWeight: 600, color: 'var(--bento-text-muted)' }}>
@@ -1352,7 +1326,7 @@ export default function DashboardPage() {
                 </ul>
               )}
             </div>
-          </BentoCard>
+          </StatusCard>
         </div>
 
         {/* FeatureGuard opcional para analíticas */}
@@ -1653,16 +1627,23 @@ export default function DashboardPage() {
                 const selected = effectiveManagementMode && isSelected(t.tableId);
 
                 return (
-                  <div
+                  <StatusCard
+                    status={
+                      t.effectiveStatus === 'LIBRE'
+                        ? 'available'
+                        : t.effectiveStatus === 'OCUPADA'
+                        ? 'occupied'
+                        : t.effectiveStatus === 'RESERVADA'
+                        ? 'reserved'
+                        : 'neutral'
+                    }
                     key={t.tableId}
                     data-testid={`table-card-${t.tableId}`}
                     style={{
-                      backgroundColor: 'var(--bento-card-bg-solid)',
+                      backgroundColor: 'rgba(255, 255, 255, 0.75)',
                       borderRadius: 'var(--bento-card-radius)',
                       padding: '16px',
-                      border: selected
-                        ? '2px solid var(--bento-primary)'
-                        : '1px solid var(--bento-border)',
+                      ...(selected ? { border: '2px solid var(--bento-primary)' } : {}),
                       boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
                       display: 'flex',
                       flexDirection: 'column',
@@ -1898,7 +1879,7 @@ export default function DashboardPage() {
                         )}
                       </div>
                     </div>
-                  </div>
+                  </StatusCard>
                 );
               })}
             </div>

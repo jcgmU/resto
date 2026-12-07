@@ -199,6 +199,85 @@ h1, h2, h3, h4, h5, h6 {
   opacity: 0.8;
 }
 
+/* From Uiverse.io by dylanharriscameron (https://uiverse.io/dylanharriscameron/stupid-mole-90), MIT License */
+/* StatusCard: card con blob de estado (una vuelta de 4 s y queda en la esquina superior izquierda) */
+.bento-status-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  box-shadow: var(--bento-card-shadow);
+  background: var(--bento-card-bg-solid);
+}
+
+.bento-status-card__blob {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 160px;
+  height: 160px;
+  border-radius: 50%;
+  background: var(--bento-blob-color);
+  filter: blur(14px);
+  transform: translate(-50%, -50%);
+  animation: bento-blob-orbit 4s linear 1 forwards;
+}
+
+.bento-status-card[data-animated="false"] .bento-status-card__blob {
+  animation: none;
+}
+
+.bento-status-card__blob[data-variant="progress"] {
+  top: -20px;
+  height: 40px;
+  max-width: 100%;
+  border-radius: 999px;
+  filter: blur(14px);
+  transform: none;
+  animation: none;
+  transition: width 0.6s cubic-bezier(0.19, 1, 0.22, 1);
+}
+
+.bento-status-card__body {
+  position: relative;
+  margin: 5px;
+  padding: var(--bento-card-padding);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  outline: 2px solid var(--bento-card-bg-solid);
+}
+
+@keyframes bento-blob-orbit {
+  0% {
+    top: 0;
+    left: 0;
+  }
+  25% {
+    top: 0;
+    left: 100%;
+  }
+  50% {
+    top: 100%;
+    left: 100%;
+  }
+  75% {
+    top: 100%;
+    left: 0;
+  }
+  100% {
+    top: 0;
+    left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bento-status-card__blob {
+    animation: none;
+    transition: none;
+  }
+}
+
 /* Modal: panel esmerilado sobre fondo desenfocado */
 .bento-modal__backdrop {
   position: fixed;

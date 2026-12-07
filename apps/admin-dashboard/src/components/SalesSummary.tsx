@@ -1,6 +1,6 @@
 'use client';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BentoCard, Button, KpiValue, Skeleton } from '@packages/ui-components';
+import { Button, KpiValue, Skeleton, StatusCard } from '@packages/ui-components';
 import { formatCOP } from '@packages/shared-types';
 import { ApiClient } from '../lib/api';
 import { getUserRole } from '../lib/auth';
@@ -100,9 +100,9 @@ export function SalesSummary() {
         marginTop: '24px',
       }}
     >
-      <BentoCard
+      <StatusCard
+        status="neutral"
         style={{
-          backgroundColor: 'var(--bento-card-bg-solid)',
           padding: '24px',
           display: 'flex',
           flexDirection: 'column',
@@ -125,10 +125,10 @@ export function SalesSummary() {
             Sin ventas hoy
           </p>
         )}
-      </BentoCard>
-      <BentoCard
+      </StatusCard>
+      <StatusCard
+        status="neutral"
         style={{
-          backgroundColor: 'var(--bento-card-bg-solid)',
           padding: '24px',
           display: 'flex',
           flexDirection: 'column',
@@ -140,7 +140,7 @@ export function SalesSummary() {
           value={formatCOP(report.averageTicket)}
           tone="neutral"
         />
-      </BentoCard>
+      </StatusCard>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { BentoCard, StatusChip } from '@packages/ui-components';
+import { StatusCard, StatusChip } from '@packages/ui-components';
 import type { TableItem, TableStatusInfo } from './types';
 
 export interface TableCardProps {
@@ -26,7 +26,15 @@ export function TableCard({
   zoneName,
 }: TableCardProps) {
   return (
-    <BentoCard>
+    <StatusCard
+      status={
+        statusInfo.slotStatus === 'ocupada'
+          ? 'occupied'
+          : statusInfo.slotStatus === 'libre'
+          ? 'available'
+          : 'neutral'
+      }
+    >
       <div
         style={{
           display: 'flex',
@@ -148,7 +156,7 @@ export function TableCard({
           )}
         </div>
       </div>
-    </BentoCard>
+    </StatusCard>
   );
 }
 
@@ -167,14 +175,6 @@ export function TableMapSlot({
   const isReserved = statusInfo.slotStatus === 'reservada';
   const isFree = statusInfo.slotStatus === 'libre';
 
-  const slotBg = isOccupied
-    ? 'var(--bento-status-occupied-bg)'
-    : isReserved
-    ? 'var(--bento-status-reserved-bg)'
-    : isFree
-    ? 'var(--bento-card-bg-solid)'
-    : 'var(--bento-subtle)';
-
   const slotFg = isOccupied
     ? 'var(--bento-status-occupied-text)'
     : isReserved
@@ -183,22 +183,20 @@ export function TableMapSlot({
     ? 'var(--bento-text)'
     : 'var(--bento-text-muted)';
 
-  const slotBorder = isOccupied
-    ? '1px solid var(--bento-status-occupied)'
-    : isReserved
-    ? '1px solid var(--bento-status-reserved)'
-    : isFree
-    ? '1px dashed var(--bento-status-available)'
-    : '1px solid var(--bento-border)';
-
   return (
-    <div
+    <StatusCard
+      status={isOccupied ? 'occupied' : isReserved ? 'reserved' : isFree ? 'available' : 'neutral'}
       data-testid={`slot-${table.tableId}`}
       data-slot-status={statusInfo.slotStatus}
       style={{
-        backgroundColor: slotBg,
         color: slotFg,
-        border: selected ? '2px solid var(--bento-primary)' : slotBorder,
+        ...(selected
+          ? {
+              borderWidth: '2px',
+              borderStyle: 'solid',
+              borderColor: 'var(--bento-primary)',
+            }
+          : {}),
         borderRadius: 'var(--bento-inner-radius)',
         padding: '16px',
         minHeight: '140px',
@@ -319,6 +317,6 @@ export function TableMapSlot({
           </button>
         )}
       </div>
-    </div>
+    </StatusCard>
   );
 }
