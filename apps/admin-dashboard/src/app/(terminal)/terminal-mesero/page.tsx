@@ -18,9 +18,12 @@ import {
   syncAndConfirmWaiterOrder,
   discardPendingWaiterCart,
   getAuthenticatedStaffUser,
+  makeLineKey,
   WaiterCategory,
   WaiterProduct,
+  WaiterSelectedModifier,
 } from '../../../lib/api/waiter';
+import { ModifierGroupPicker } from '../../../components/terminal/ModifierGroupPicker';
 import { ApiClient } from '../../../lib/api';
 import { connectOrdersSocket } from '../../../lib/realtime';
 
@@ -31,6 +34,7 @@ interface WaiterCartItem {
   price: number;
   quantity: number;
   notes: string;
+  modifiers: WaiterSelectedModifier[];
 }
 
 export default function TerminalMeseroPage() {
@@ -55,6 +59,8 @@ export default function TerminalMeseroPage() {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [cart, setCart] = useState<WaiterCartItem[]>([]);
+  const [pickingProduct, setPickingProduct] = useState<WaiterProduct | null>(null);
+  const [selectedModifiers, setSelectedModifiers] = useState<Record<string, string[]>>({});
   const [generalNotes, setGeneralNotes] = useState<string>('');
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [orderSuccessMessage, setOrderSuccessMessage] = useState<string | null>(null);
@@ -290,6 +296,8 @@ export default function TerminalMeseroPage() {
     );
     setActiveSessionId(session?.sessionId || null);
     setCart([]);
+    setPickingProduct(null);
+    setSelectedModifiers({});
     setGeneralNotes('');
     setOrderSuccessMessage(null);
     setError(null);
@@ -306,6 +314,8 @@ export default function TerminalMeseroPage() {
     setOrderTargetTable(null);
     setActiveSessionId(null);
     setCart([]);
+    setPickingProduct(null);
+    setSelectedModifiers({});
     setGeneralNotes('');
     setOrderSuccessMessage(null);
     setError(null);
@@ -314,11 +324,30 @@ export default function TerminalMeseroPage() {
     }
   };
 
-  const handleAddProduct = (prod: WaiterProduct) => {
+  const isModifierValid = useMemo(() => {
+    if (!pickingProduct || !pickingProduct.modifierGroups || pickingProduct.modifierGroups.length === 0) {
+      return true;
+    }
+    return pickingProduct.modifierGroups.every((g) => {
+      const minRequired = Math.max(g.minSelections || 0, g.isRequired ? 1 : 0);
+      const selectedCount = (selectedModifiers[g.id] || []).length;
+      return selectedCount >= minRequired;
+    });
+  }, [pickingProduct, selectedModifiers]);
+
+  const addLineToCart = (prod: WaiterProduct, modifiers: WaiterSelectedModifier[]) => {
+    const modifierDelta = modifiers.reduce((sum, m) => sum + (m.priceDelta || 0), 0);
+    const unitPrice = prod.price + modifierDelta;
+    const targetKey = makeLineKey(prod.id, '', modifiers);
+
     setCart((prev) => {
-      const existing = prev.find((i) => i.productId === prod.id);
-      if (existing) {
-        return prev.map((i) => (i.productId === prod.id ? { ...i, quantity: i.quantity + 1 } : i));
+      const existingIdx = prev.findIndex(
+        (i) => makeLineKey(i.productId, i.notes, i.modifiers) === targetKey
+      );
+      if (existingIdx >= 0) {
+        return prev.map((i, idx) =>
+          idx === existingIdx ? { ...i, quantity: i.quantity + 1 } : i
+        );
       }
       return [
         ...prev,
@@ -326,12 +355,71 @@ export default function TerminalMeseroPage() {
           tempId: `item-${Date.now()}-${Math.random()}`,
           productId: prod.id,
           name: prod.name,
-          price: prod.price,
+          price: unitPrice,
           quantity: 1,
           notes: '',
+          modifiers,
         },
       ];
     });
+  };
+
+  const handleAddProduct = (prod: WaiterProduct) => {
+    if (prod.modifierGroups && prod.modifierGroups.length > 0) {
+      const initialSelection: Record<string, string[]> = {};
+      for (const group of prod.modifierGroups) {
+        const defaults = (group.options || [])
+          .filter((opt) => opt.isDefault)
+          .map((opt) => opt.id);
+        if (defaults.length > 0) {
+          initialSelection[group.id] =
+            group.maxSelections && group.maxSelections > 0
+              ? defaults.slice(0, group.maxSelections)
+              : defaults;
+        }
+      }
+      setSelectedModifiers(initialSelection);
+      setPickingProduct(prod);
+      return;
+    }
+    addLineToCart(prod, []);
+  };
+
+  const handleModifierChange = (groupId: string, selectedIds: string[]) => {
+    setSelectedModifiers((prev) => ({
+      ...prev,
+      [groupId]: selectedIds,
+    }));
+  };
+
+  const handleConfirmModifiers = () => {
+    if (!pickingProduct || !isModifierValid) return;
+
+    const formattedMods: WaiterSelectedModifier[] = [];
+    (pickingProduct.modifierGroups || []).forEach((g) => {
+      const selected = selectedModifiers[g.id] || [];
+      selected.forEach((optId) => {
+        const opt = g.options.find((o) => o.id === optId);
+        if (opt) {
+          formattedMods.push({
+            groupId: g.id,
+            groupName: g.name,
+            optionId: opt.id,
+            optionName: opt.name,
+            priceDelta: opt.priceDelta || 0,
+          });
+        }
+      });
+    });
+
+    addLineToCart(pickingProduct, formattedMods);
+    setPickingProduct(null);
+    setSelectedModifiers({});
+  };
+
+  const handleCancelModifiers = () => {
+    setPickingProduct(null);
+    setSelectedModifiers({});
   };
 
   const handleConfirmOrder = async () => {
@@ -361,6 +449,7 @@ export default function TerminalMeseroPage() {
           notes: item.notes,
           productName: item.name,
           unitPrice: item.price,
+          modifiers: item.modifiers,
           addedBy: realStaffUser,
         })),
         {
@@ -378,6 +467,8 @@ export default function TerminalMeseroPage() {
       successTimeoutRef.current = setTimeout(() => {
         setOrderTargetTable(null);
         setCart([]);
+        setPickingProduct(null);
+        setSelectedModifiers({});
         setGeneralNotes('');
         setOrderSuccessMessage(null);
         loadData();
@@ -498,26 +589,43 @@ export default function TerminalMeseroPage() {
         dismissOnOutside={false}
         maxWidth="600px"
         footer={
-          <>
-            <Button
-              variant="secondary"
-              disabled={isSubmittingOrder}
-              onClick={handleCloseOrderModal}
-            >
-              Cancelar
-            </Button>
-            {cart.length > 0 && (
-              <Button
-                variant="primary"
-                disabled={isSubmittingOrder}
-                loading={isSubmittingOrder}
-                loadingLabel="Enviando comanda..."
-                onClick={handleConfirmOrder}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', width: '100%' }}>
+            {error && (
+              <div
+                role="alert"
+                style={{
+                  padding: '0.625rem 0.75rem',
+                  backgroundColor: 'var(--bento-status-occupied-bg)',
+                  color: 'var(--bento-status-occupied-text)',
+                  borderRadius: '8px',
+                  fontSize: '0.8125rem',
+                  textAlign: 'left',
+                }}
               >
-                {`Enviar a Cocina • ${formatCOP(cartTotal)}`}
-              </Button>
+                <strong>La comanda no se envió.</strong> Las líneas siguen en la comanda para corregirlas o reintentar. Motivo: {error}
+              </div>
             )}
-          </>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+              <Button
+                variant="secondary"
+                disabled={isSubmittingOrder}
+                onClick={handleCloseOrderModal}
+              >
+                Cancelar
+              </Button>
+              {cart.length > 0 && (
+                <Button
+                  variant="primary"
+                  disabled={isSubmittingOrder}
+                  loading={isSubmittingOrder}
+                  loadingLabel="Enviando comanda..."
+                  onClick={handleConfirmOrder}
+                >
+                  {`Enviar a Cocina • ${formatCOP(cartTotal)}`}
+                </Button>
+              )}
+            </div>
+          </div>
         }
       >
         {orderTargetTable && (
@@ -554,19 +662,6 @@ export default function TerminalMeseroPage() {
                 }}
               >
                 {orderSuccessMessage}
-              </div>
-            )}
-
-            {error && (
-              <div
-                style={{
-                  padding: '0.75rem',
-                  backgroundColor: 'var(--bento-status-occupied-bg)',
-                  color: 'var(--bento-status-occupied-text)',
-                  borderRadius: '8px',
-                }}
-              >
-                {error}
               </div>
             )}
 
@@ -654,6 +749,51 @@ export default function TerminalMeseroPage() {
                 ))}
             </div>
 
+            {/* Selector inline de Modificadores */}
+            {pickingProduct && (
+              <div
+                data-testid="modifier-picker-panel"
+                style={{
+                  backgroundColor: 'var(--bento-card-bg)',
+                  padding: '0.75rem',
+                  borderRadius: '10px',
+                  border: '1px solid var(--bento-border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.5rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontWeight: 700, fontSize: '0.875rem', color: 'var(--bento-text-strong)' }}>
+                    Personalizar: {pickingProduct.name}
+                  </span>
+                  <span style={{ fontSize: '0.8125rem', color: 'var(--bento-text-muted)' }}>
+                    {formatCOP(pickingProduct.price)}
+                  </span>
+                </div>
+                {(pickingProduct.modifierGroups || []).map((group) => (
+                  <ModifierGroupPicker
+                    key={group.id}
+                    group={group}
+                    selectedOptions={selectedModifiers[group.id] || []}
+                    onChange={(ids) => handleModifierChange(group.id, ids)}
+                  />
+                ))}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem' }}>
+                  <Button variant="secondary" onClick={handleCancelModifiers}>
+                    Cancelar
+                  </Button>
+                  <Button
+                    variant="primary"
+                    disabled={!isModifierValid}
+                    onClick={handleConfirmModifiers}
+                  >
+                    Agregar
+                  </Button>
+                </div>
+              </div>
+            )}
+
             {/* Carrito Resumen */}
             {cart.length > 0 && (
               <div
@@ -669,12 +809,39 @@ export default function TerminalMeseroPage() {
                   <span style={{ fontWeight: 700, fontSize: '0.875rem' }}>{formatCOP(cartTotal)}</span>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', marginBottom: '0.5rem' }}>
-                  {cart.map((item) => (
-                    <div key={item.tempId} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem' }}>
-                      <span>{item.quantity}x {item.name}</span>
-                      <span>{formatCOP(item.price * item.quantity)}</span>
-                    </div>
-                  ))}
+                  {cart.map((item) => {
+                    const modifiersSummary = (item.modifiers || [])
+                      .map((m) => m.optionName)
+                      .join(', ');
+                    return (
+                      <div
+                        key={item.tempId}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'flex-start',
+                          gap: '0.5rem',
+                          fontSize: '0.8125rem',
+                        }}
+                      >
+                        <div>
+                          <span>{item.quantity}x {item.name}</span>
+                          {modifiersSummary && (
+                            <p
+                              style={{
+                                margin: 'var(--bento-spacing-xs) 0 0 0',
+                                color: 'var(--bento-text-muted)',
+                                fontSize: '0.75rem',
+                              }}
+                            >
+                              {modifiersSummary}
+                            </p>
+                          )}
+                        </div>
+                        <span>{formatCOP(item.price * item.quantity)}</span>
+                      </div>
+                    );
+                  })}
                 </div>
                 <input
                   type="text"

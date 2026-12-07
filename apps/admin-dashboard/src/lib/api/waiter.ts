@@ -12,6 +12,31 @@ export interface WaiterCategory {
   sortOrder?: number;
 }
 
+export interface WaiterModifierOption {
+  id: string;
+  groupId?: string;
+  name: string;
+  priceDelta: number;
+  isDefault: boolean;
+}
+
+export interface WaiterModifierGroup {
+  id: string;
+  name: string;
+  minSelections: number;
+  maxSelections: number;
+  isRequired: boolean;
+  options: WaiterModifierOption[];
+}
+
+export interface WaiterSelectedModifier {
+  groupId: string;
+  groupName: string;
+  optionId: string;
+  optionName: string;
+  priceDelta: number;
+}
+
 export interface WaiterProduct {
   id: string;
   name: string;
@@ -25,6 +50,7 @@ export interface WaiterProduct {
     id: string;
     name: string;
   };
+  modifierGroups?: WaiterModifierGroup[];
 }
 
 export interface WaiterMenuData {
@@ -38,7 +64,7 @@ export interface WaiterCartItemInput {
   notes?: string;
   productName?: string;
   unitPrice?: number;
-  modifiers?: any[];
+  modifiers?: WaiterSelectedModifier[];
   addedBy?: string;
 }
 
@@ -55,6 +81,7 @@ export interface SyncWaiterCartOptions {
 interface SentLineState {
   productId: string;
   notes: string;
+  modifiers: Array<{ groupId: string; optionId: string }>;
   quantity: number;
 }
 
@@ -66,8 +93,45 @@ export function normalizeWaiterNote(notes?: string | null): string {
   return typeof notes === 'string' ? notes.trim() : '';
 }
 
-export function makeLineKey(productId: string, notes?: string | null): string {
-  return JSON.stringify([productId, normalizeWaiterNote(notes)]);
+function normalizeModifierPairs(
+  modifiers?: Array<{ groupId?: string; optionId?: string }> | null
+): string[] {
+  if (!Array.isArray(modifiers) || modifiers.length === 0) {
+    return [];
+  }
+  return modifiers
+    .map((m) => {
+      if (!m || typeof m !== 'object') {
+        return String(m);
+      }
+      return `${m.groupId ?? ''}:${m.optionId ?? ''}`;
+    })
+    .sort();
+}
+
+function sameModifierPairs(
+  a?: Array<{ groupId?: string; optionId?: string }> | null,
+  b?: Array<{ groupId?: string; optionId?: string }> | null
+): boolean {
+  const pairsA = normalizeModifierPairs(a);
+  const pairsB = normalizeModifierPairs(b);
+  if (pairsA.length !== pairsB.length) return false;
+  for (let i = 0; i < pairsA.length; i++) {
+    if (pairsA[i] !== pairsB[i]) return false;
+  }
+  return true;
+}
+
+export function makeLineKey(
+  productId: string,
+  notes?: string | null,
+  modifiers?: Array<{ groupId: string; optionId: string }> | null
+): string {
+  const pairs = normalizeModifierPairs(modifiers);
+  if (pairs.length === 0) {
+    return JSON.stringify([productId, normalizeWaiterNote(notes)]);
+  }
+  return JSON.stringify([productId, normalizeWaiterNote(notes), pairs]);
 }
 
 export function resetWaiterCartSyncState(sessionId?: string): void {
@@ -97,24 +161,18 @@ function getOrCreateSessionSentMap(sessionId: string): Map<string, SentLineState
   return sessionMap;
 }
 
-function hasNoModifiers(line: any): boolean {
-  if (!line || line.modifiers === undefined || line.modifiers === null) {
-    return true;
-  }
-  return Array.isArray(line.modifiers) && line.modifiers.length === 0;
-}
-
 function findMatchingServerCartItem(
   serverItems: any[],
   productId: string,
-  normalizedNotes: string
+  normalizedNotes: string,
+  modifiers?: Array<{ groupId?: string; optionId?: string }> | null
 ): any | undefined {
   return serverItems.find(
     (line) =>
       line &&
       line.productId === productId &&
       normalizeWaiterNote(line.notes) === normalizedNotes &&
-      hasNoModifiers(line)
+      sameModifierPairs(line.modifiers, modifiers)
   );
 }
 
@@ -169,6 +227,19 @@ export async function fetchMenu(): Promise<WaiterMenuData> {
               id
               name
             }
+            modifierGroups {
+              id
+              name
+              minSelections
+              maxSelections
+              isRequired
+              options {
+                id
+                name
+                priceDelta
+                isDefault
+              }
+            }
           }
         }
       `,
@@ -192,6 +263,22 @@ export async function fetchMenu(): Promise<WaiterMenuData> {
     prepTimeMinutes: p.prepTimeMinutes,
     categoryId: p.categoryId ?? p.category?.id,
     category: p.category,
+    modifierGroups: (p.modifierGroups || []).map((mg: any) => ({
+      id: mg.id,
+      name: mg.name,
+      minSelections: mg.minSelections ?? 0,
+      maxSelections: mg.maxSelections ?? 0,
+      isRequired: Boolean(mg.isRequired),
+      options: Array.isArray(mg.options)
+        ? mg.options.map((opt: any) => ({
+            id: opt.id,
+            groupId: opt.groupId || mg.id,
+            name: opt.name,
+            priceDelta: Number(opt.priceDelta || 0),
+            isDefault: Boolean(opt.isDefault),
+          }))
+        : [],
+    })),
   }));
 
   return { categories, products };
@@ -266,6 +353,15 @@ export async function addWaiterCartItem(
   item: WaiterCartItemInput
 ): Promise<any> {
   const effectiveAddedBy = item.addedBy?.trim() || getAuthenticatedStaffUser();
+  const rawModifiers = Array.isArray(item.modifiers) ? item.modifiers : [];
+  const payloadModifiers = rawModifiers.map((m) => ({
+    groupId: m.groupId,
+    optionId: m.optionId,
+  }));
+  const modifierNames = rawModifiers
+    .map((m) => m.optionName)
+    .filter((name): name is string => typeof name === 'string' && name.trim().length > 0);
+
   const res = await ApiClient.request('/v1/cart/items', {
     method: 'POST',
     headers: {
@@ -280,9 +376,9 @@ export async function addWaiterCartItem(
       display: {
         productName: item.productName || 'Producto',
         unitPrice: item.unitPrice || 0,
-        modifierNames: [],
+        modifierNames,
       },
-      modifiers: item.modifiers || [],
+      modifiers: payloadModifiers,
     }),
   });
   return res?.data ?? res;
@@ -367,7 +463,8 @@ async function subtractFromServerCartLine(
   const serverItem = findMatchingServerCartItem(
     serverItems,
     sentEntry.productId,
-    sentEntry.notes
+    sentEntry.notes,
+    sentEntry.modifiers
   );
 
   if (!serverItem) {
@@ -429,7 +526,7 @@ export async function syncWaiterCartItems(
     const qty = Number(item.quantity) || 0;
     if (qty <= 0) continue;
     const normalizedNotes = normalizeWaiterNote(item.notes);
-    const key = makeLineKey(item.productId, normalizedNotes);
+    const key = makeLineKey(item.productId, normalizedNotes, item.modifiers);
     const existing = desiredMap.get(key);
     if (existing) {
       existing.quantity += qty;
@@ -489,6 +586,9 @@ export async function syncWaiterCartItems(
     sentMap.set(key, {
       productId: desired.productId,
       notes: desired.notes,
+      modifiers: Array.isArray(desired.modifiers)
+        ? desired.modifiers.map((m) => ({ groupId: m.groupId, optionId: m.optionId }))
+        : [],
       quantity: sentQty + delta,
     });
   }
