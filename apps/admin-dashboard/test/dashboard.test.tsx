@@ -643,7 +643,7 @@ describe('U9 + U4 — Controles de gestión en /dashboard, Modal de Zonas con Av
     });
   });
 
-  test('ADMIN: Modal "Gestión de Zonas" usa kit Modal (sin "Editar espacios en el plano") y muestra <Avatar> con foto o iniciales del mesero', async () => {
+  test('ADMIN: Modal "Gestión de Zonas" usa kit Modal (con "Editar espacios en el plano" -> /mesas/espacios) y muestra <Avatar> con foto o iniciales del mesero', async () => {
     ApiClient.token = makeJwt('ADMIN');
 
     const zones = [
@@ -700,7 +700,10 @@ describe('U9 + U4 — Controles de gestión en /dashboard, Modal de Zonas con Av
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveAttribute('data-component', 'modal');
     expect(within(dialog).getByText('Gestión de Zonas')).toBeInTheDocument();
-    expect(within(dialog).queryByRole('button', { name: /Editar espacios en el plano/i })).not.toBeInTheDocument();
+    const editSpacesBtn = within(dialog).getByRole('button', { name: /Editar espacios en el plano/i });
+    expect(editSpacesBtn).toBeInTheDocument();
+    fireEvent.click(editSpacesBtn);
+    expect(mockPush).toHaveBeenCalledWith('/mesas/espacios');
 
     // Mesero con foto -> <img> dentro de Avatar
     const carlosImg = within(dialog).getByAltText('Carlos Mesero') as HTMLImageElement;

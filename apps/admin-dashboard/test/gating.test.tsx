@@ -453,4 +453,56 @@ describe('U6 [R2] + H4/H5: Gating por rol desde JWT y perfiles de terminal', () 
       }
     });
   });
+
+  describe('U3 (Entrega 3): Gating de /mesas/espacios por rol', () => {
+    test('ADMIN y MANAGER pueden acceder a /mesas/espacios en PanelShell', async () => {
+      for (const role of ['ADMIN', 'MANAGER'] as const) {
+        mockReplace.mockClear();
+        currentPathname = '/mesas/espacios';
+        ApiClient.token = makeJwt(role);
+        localStorage.setItem(
+          'resto_user',
+          JSON.stringify({ id: `u-${role}`, displayName: `Jefe ${role}`, role })
+        );
+
+        expect(isRouteAllowedForRole('/mesas/espacios', role)).toBe(true);
+
+        const { unmount } = render(
+          <PanelShell>
+            <div>Editor de Espacios {role}</div>
+          </PanelShell>
+        );
+
+        await waitFor(() => {
+          expect(screen.getByText(`Editor de Espacios ${role}`)).toBeInTheDocument();
+        });
+        expect(mockReplace).not.toHaveBeenCalled();
+        unmount();
+      }
+    });
+
+    test('STAFF NO tiene acceso a /mesas/espacios (ni subrutas) y PanelShell redirige a /kds', async () => {
+      currentPathname = '/mesas/espacios';
+      ApiClient.token = makeJwt('STAFF');
+      localStorage.setItem(
+        'resto_user',
+        JSON.stringify({ id: 'u-s', displayName: 'Operador Staff', role: 'STAFF' })
+      );
+
+      expect(isRouteAllowedForRole('/mesas', 'STAFF')).toBe(true);
+      expect(isRouteAllowedForRole('/mesas/espacios', 'STAFF')).toBe(false);
+      expect(isRouteAllowedForRole('/mesas/espacios/zona-1', 'STAFF')).toBe(false);
+
+      render(
+        <PanelShell>
+          <div>Editor de Espacios Restringido</div>
+        </PanelShell>
+      );
+
+      await waitFor(() => {
+        expect(mockReplace).toHaveBeenCalledWith(getHomeRouteForRole('STAFF'));
+      });
+      expect(screen.queryByText('Editor de Espacios Restringido')).not.toBeInTheDocument();
+    });
+  });
 });

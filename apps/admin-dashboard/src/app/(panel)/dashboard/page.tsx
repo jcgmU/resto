@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import {
   Avatar,
   BentoCard,
+  Button,
   StatusCard,
   StatusChip,
   TabsPill,
@@ -2189,6 +2190,10 @@ export default function DashboardPage() {
                 {zoneActionError}
               </div>
             )}
+
+            <Button variant="secondary" onClick={() => router.push('/mesas/espacios')} style={{ marginBottom: '12px' }}>
+              Editar espacios en el plano
+            </Button>
 
             {/* Crear nueva zona */}
             <form onSubmit={handleCreateZone} style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '20px' }}>
