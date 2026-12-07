@@ -31,6 +31,7 @@ interface WaiterCartItem {
   tempId: string;
   productId: string;
   name: string;
+  basePrice: number;
   price: number;
   quantity: number;
   notes: string;
@@ -50,6 +51,7 @@ export default function TerminalMeseroPage() {
   const [products, setProducts] = useState<WaiterProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
 
   // Zona activa
   const [selectedZoneId, setSelectedZoneId] = useState<string>('ALL');
@@ -301,6 +303,7 @@ export default function TerminalMeseroPage() {
     setGeneralNotes('');
     setOrderSuccessMessage(null);
     setError(null);
+    setSendError(null);
   };
 
   const handleCloseOrderModal = async () => {
@@ -319,6 +322,7 @@ export default function TerminalMeseroPage() {
     setGeneralNotes('');
     setOrderSuccessMessage(null);
     setError(null);
+    setSendError(null);
     if (shouldDiscard && sessionToDiscard) {
       await discardPendingWaiterCart(sessionToDiscard);
     }
@@ -355,6 +359,7 @@ export default function TerminalMeseroPage() {
           tempId: `item-${Date.now()}-${Math.random()}`,
           productId: prod.id,
           name: prod.name,
+          basePrice: prod.price,
           price: unitPrice,
           quantity: 1,
           notes: '',
@@ -426,6 +431,7 @@ export default function TerminalMeseroPage() {
     if (!orderTargetTable || cart.length === 0) return;
     setIsSubmittingOrder(true);
     setError(null);
+    setSendError(null);
     try {
       let sessionId = activeSessionId;
       if (!sessionId) {
@@ -448,7 +454,7 @@ export default function TerminalMeseroPage() {
           quantity: item.quantity,
           notes: item.notes,
           productName: item.name,
-          unitPrice: item.price,
+          unitPrice: item.basePrice,
           modifiers: item.modifiers,
           addedBy: realStaffUser,
         })),
@@ -474,7 +480,7 @@ export default function TerminalMeseroPage() {
         loadData();
       }, 1500);
     } catch (err: any) {
-      setError(err?.message || 'Error al enviar pedido a cocina');
+      setSendError(err?.message || 'Error al enviar pedido a cocina');
     } finally {
       setIsSubmittingOrder(false);
     }
@@ -590,7 +596,7 @@ export default function TerminalMeseroPage() {
         maxWidth="600px"
         footer={
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', width: '100%' }}>
-            {error && (
+            {sendError && (
               <div
                 role="alert"
                 style={{
@@ -602,7 +608,7 @@ export default function TerminalMeseroPage() {
                   textAlign: 'left',
                 }}
               >
-                <strong>La comanda no se envió.</strong> Las líneas siguen en la comanda para corregirlas o reintentar. Motivo: {error}
+                <strong>La comanda no se envió.</strong> Las líneas siguen en la comanda para corregirlas o reintentar. Motivo: {sendError}
               </div>
             )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
@@ -662,6 +668,19 @@ export default function TerminalMeseroPage() {
                 }}
               >
                 {orderSuccessMessage}
+              </div>
+            )}
+
+            {error && (
+              <div
+                style={{
+                  padding: '0.75rem',
+                  backgroundColor: 'var(--bento-status-occupied-bg)',
+                  color: 'var(--bento-status-occupied-text)',
+                  borderRadius: '8px',
+                }}
+              >
+                {error}
               </div>
             )}
 

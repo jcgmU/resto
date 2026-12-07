@@ -1,6 +1,6 @@
 import React from 'react';
 import '@testing-library/jest-dom';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import TerminalMeseroPage from '../src/app/(terminal)/terminal-mesero/page';
 import { ApiClient } from '../src/lib/api';
 import * as waiterApi from '../src/lib/api/waiter';
@@ -18,9 +18,13 @@ jest.mock('next/navigation', () => ({
   usePathname: () => '/terminal-mesero',
 }));
 
+const socketHandlers: Record<string, () => void> = {};
+
 jest.mock('../src/lib/realtime', () => ({
   connectOrdersSocket: () => ({
-    on: jest.fn(),
+    on: jest.fn((event: string, cb: () => void) => {
+      socketHandlers[event] = cb;
+    }),
     off: jest.fn(),
     disconnect: jest.fn(),
   }),
@@ -192,7 +196,7 @@ describe('Terminal de Mesero — Modificadores y banner de error en footer (G2 &
     expect(sessionId).toBe('sess-1');
     expect(items).toHaveLength(1);
     expect(items[0].productId).toBe('prod-steak');
-    expect(items[0].unitPrice).toBe(47000);
+    expect(items[0].unitPrice).toBe(42000);
     expect(items[0].modifiers).toEqual([
       {
         groupId: 'grp-term',
@@ -275,5 +279,84 @@ describe('Terminal de Mesero — Modificadores y banner de error en footer (G2 &
     expect(screen.getByText(/Comanda actual \(2\)/i)).toBeInTheDocument();
     expect(screen.getByText(/1x Limonada Natural/i)).toBeInTheDocument();
     expect(screen.getByText(/1x Churrasco 300g/i)).toBeInTheDocument();
+  });
+
+  test('J1: Plato de 58.000 con modificador de +4.000 muestra 62.000 en comanda y envía unitPrice base 58000 (sin doble cobro)', async () => {
+    const bife: waiterApi.WaiterProduct = {
+      id: 'prod-bife',
+      name: 'Bife de Chorizo',
+      price: 58000,
+      isAvailable: true,
+      categoryId: 'cat-1',
+      category: { id: 'cat-1', name: 'Parrilla' },
+      modifierGroups: [
+        {
+          id: 'grp-adiciones',
+          name: 'Adiciones',
+          minSelections: 0,
+          maxSelections: 2,
+          isRequired: false,
+          options: [
+            { id: 'opt-queso-extra', groupId: 'grp-adiciones', name: 'Queso extra', priceDelta: 4000, isDefault: false },
+          ],
+        },
+      ],
+    };
+    mockedWaiterApi.fetchMenu.mockResolvedValueOnce({
+      categories: [
+        { id: 'cat-1', name: 'Parrilla', sortOrder: 1 },
+        { id: 'cat-2', name: 'Bebidas', sortOrder: 2 },
+      ],
+      products: [bife, sampleProducts[1]],
+    });
+
+    await openTableOrderModal();
+
+    clickCatalogAdd('Bife de Chorizo');
+    fireEvent.click(screen.getByLabelText(/Queso extra/i));
+    fireEvent.click(screen.getByRole('button', { name: /^Agregar$/i }));
+
+    // La comanda muestra 62.000 y el total en el botón es 62.000
+    const submitBtnBeforeDrink = screen.getByRole('button', { name: /Enviar a Cocina/i });
+    expect(submitBtnBeforeDrink.textContent).toMatch(/62[.,]000/);
+
+    // Agregar también plato sin modificadores (8.000)
+    clickCatalogAdd('Limonada Natural');
+
+    fireEvent.click(screen.getByRole('button', { name: /Enviar a Cocina/i }));
+
+    await waitFor(() => {
+      expect(mockedWaiterApi.syncAndConfirmWaiterOrder).toHaveBeenCalledTimes(1);
+    });
+
+    const [, items] = mockedWaiterApi.syncAndConfirmWaiterOrder.mock.calls[0];
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      productId: 'prod-bife',
+      unitPrice: 58000,
+    });
+    expect(items[1]).toMatchObject({
+      productId: 'prod-soda',
+      unitPrice: 8000,
+    });
+  });
+
+  test('J2: Si loadData falla con el modal abierto, NO muestra "La comanda no se envió"', async () => {
+    ApiClient.token = 'test-token';
+    await openTableOrderModal();
+
+    clickCatalogAdd('Limonada Natural');
+    expect(socketHandlers['order:status-changed']).toBeDefined();
+
+    mockedWaiterApi.fetchTables.mockImplementationOnce(() => {
+      throw new Error('Error al cargar datos');
+    });
+
+    await act(async () => {
+      socketHandlers['order:status-changed']();
+    });
+
+    expect(await screen.findByText(/Error al cargar datos/i)).toBeInTheDocument();
+    expect(screen.queryByText(/La comanda no se envi[oó]/i)).not.toBeInTheDocument();
   });
 });
