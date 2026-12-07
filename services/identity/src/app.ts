@@ -267,6 +267,7 @@ export function createIdentityApp(deps?: IdentityAppDeps): express.Application {
         password: body.password,
         role: body.role || 'STAFF',
         monitorKind: body.monitorKind,
+        avatarUrl: body.avatarUrl,
       });
 
       res.status(201).json(invited);
@@ -307,6 +308,7 @@ export function createIdentityApp(deps?: IdentityAppDeps): express.Application {
         displayName: body.displayName,
         role: body.role,
         monitorKind: body.monitorKind,
+        avatarUrl: body.avatarUrl,
       });
 
       res.status(200).json(updated);

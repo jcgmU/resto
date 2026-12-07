@@ -111,7 +111,7 @@ export class InMemoryUserRepository implements UserRepository {
     const u = this.users.find((user) => user.id === id);
     if (!u) return null;
     const { passwordHash, ...userDto } = u;
-    return userDto;
+    return { ...userDto, avatarUrl: userDto.avatarUrl ?? null };
   }
 
   async findWithPasswordById(id: string): Promise<(UserDTO & { passwordHash: string }) | null> {
@@ -139,17 +139,18 @@ export class InMemoryUserRepository implements UserRepository {
   async listByTenant(tenantId: string): Promise<UserDTO[]> {
     return this.users
       .filter((u) => u.tenantId === tenantId)
-      .map(({ passwordHash, ...userDto }) => userDto);
+      .map(({ passwordHash, ...userDto }) => ({ ...userDto, avatarUrl: userDto.avatarUrl ?? null }));
   }
 
   async save(user: UserDTO & { passwordHash: string }): Promise<UserDTO> {
-    const existingIndex = this.users.findIndex((u) => u.id === user.id);
+    const normalized = { ...user, avatarUrl: user.avatarUrl ?? null };
+    const existingIndex = this.users.findIndex((u) => u.id === normalized.id);
     if (existingIndex >= 0) {
-      this.users[existingIndex] = user;
+      this.users[existingIndex] = normalized;
     } else {
-      this.users.push(user);
+      this.users.push(normalized);
     }
-    const { passwordHash, ...userDto } = user;
+    const { passwordHash, ...userDto } = normalized;
     return userDto;
   }
 }

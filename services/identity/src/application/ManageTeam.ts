@@ -1,3 +1,4 @@
+import { parseAvatarUrl } from './avatarUrl';
 import {
   UserRepository,
   RefreshTokenRepository,
@@ -34,7 +35,9 @@ export class ManageTeamUseCaseImpl {
     displayName?: string;
     role?: UserRole | string;
     monitorKind?: MonitorKind | string | null;
+    avatarUrl?: string | null;
   }): Promise<UserDTO> {
+    const avatarUrl = parseAvatarUrl(input.avatarUrl);
     const userWithHash =
       (await this.userRepo.findWithPasswordById?.(input.targetUserId)) ||
       ((await this.userRepo.findById(input.targetUserId)) as (UserDTO & { passwordHash: string }) | null);
@@ -79,6 +82,7 @@ export class ManageTeamUseCaseImpl {
         input.displayName !== undefined ? input.displayName.trim() : userWithHash.displayName,
       role: nextRole,
       monitorKind: nextMonitorKind,
+      avatarUrl: avatarUrl !== undefined ? avatarUrl : userWithHash.avatarUrl ?? null,
       updatedAt: new Date(),
     };
 

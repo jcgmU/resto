@@ -13,6 +13,7 @@ export interface TeamMemberDTO {
   role: UserRole;
   status: UserStatus;
   monitorKind?: MonitorKind | string | null;
+  avatarUrl?: string | null;
   createdAt?: string | Date;
   updatedAt?: string | Date;
 }
@@ -23,12 +24,14 @@ export interface CreateTeamMemberPayload {
   role: ManageableTeamRole;
   password: string;
   monitorKind?: MonitorKind;
+  avatarUrl?: string | null;
 }
 
 export interface UpdateTeamMemberPayload {
   displayName?: string;
   role?: ManageableTeamRole;
   monitorKind?: MonitorKind | null;
+  avatarUrl?: string | null;
 }
 
 export interface ChangePasswordPayload {
@@ -58,6 +61,7 @@ export async function createTeamMember(
     ...(data.role === 'MONITOR' && data.monitorKind
       ? { monitorKind: data.monitorKind }
       : {}),
+    ...(data.avatarUrl !== undefined ? { avatarUrl: data.avatarUrl } : {}),
   };
 
   return ApiClient.request('/v1/identity/users', {

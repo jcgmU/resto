@@ -8,12 +8,15 @@ import {
   TabsPill,
   StatusChip,
   ModalConfirm,
+  Avatar,
   Toast,
 } from '@packages/ui-components';
 import { Modal } from '@packages/ui-components/modal';
 import type { InvoiceMode, MonitorKind, OperatingMode } from '@packages/shared-types';
 import { ApiClient } from '../../../lib/api';
 import { getUserRole, type UserRole } from '../../../lib/auth';
+import { uploadProductImage } from '../../../lib/api/menu';
+import { resolveMediaUrl } from '../../../lib/media';
 import {
   listTeam,
   createTeamMember,
@@ -235,6 +238,10 @@ export function AjustesView({
     submitting: boolean;
   }>({ open: false, customPassword: '', error: null, submitting: false });
 
+  // Modal Foto de perfil
+  const [photoModal, setPhotoModal] = useState<{ user: TeamMemberDTO; file: File | null } | null>(null);
+  const [savingPhoto, setSavingPhoto] = useState(false);
+
   // Formulario Cambiar Contraseña Propia
   const [currentPassword, setCurrentPassword] = useState('');
   const [changeNewPassword, setChangeNewPassword] = useState('');
@@ -434,6 +441,22 @@ export function AjustesView({
         error: err?.message || 'Error al restablecer contraseña',
         submitting: false,
       }));
+    }
+  };
+
+  const handleSavePhoto = async (remove = false) => {
+    if (!photoModal || (!remove && !photoModal.file)) return;
+    setSavingPhoto(true);
+    try {
+      const avatarUrl = remove ? null : (await uploadProductImage(photoModal.file as File)).url;
+      await updateTeamMember(photoModal.user.id, { avatarUrl });
+      setToastMessage(remove ? 'Foto eliminada' : 'Foto actualizada');
+      setPhotoModal(null);
+      await fetchTeam();
+    } catch (err: any) {
+      setToastMessage(err?.message || 'Error al guardar la foto');
+    } finally {
+      setSavingPhoto(false);
     }
   };
 
@@ -650,7 +673,14 @@ export function AjustesView({
                             color: 'var(--bento-text-strong)',
                           }}
                         >
-                          {member.displayName}
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+                            <Avatar
+                              name={member.displayName || member.email}
+                              src={resolveMediaUrl(member.avatarUrl)}
+                              size={32}
+                            />
+                            {member.displayName}
+                          </span>
                         </td>
                         <td style={{ padding: '14px 8px', color: 'var(--bento-text-muted)' }}>
                           {member.email}
@@ -691,6 +721,13 @@ export function AjustesView({
                                 flexWrap: 'wrap',
                               }}
                             >
+                              <button
+                                type="button"
+                                onClick={() => setPhotoModal({ user: member, file: null })}
+                                style={actionButtonStyle}
+                              >
+                                Foto
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => openEditModal(member)}
@@ -1460,6 +1497,63 @@ export function AjustesView({
               >
                 Regenerar contraseña
               </button>
+            </div>
+          </>
+        )}
+      </Modal>
+
+      {/* Modal Foto de perfil (solo ADMIN) */}
+      <Modal
+        open={Boolean(photoModal && isAdmin)}
+        title={
+          photoModal
+            ? `Foto de ${photoModal.user.displayName || photoModal.user.email}`
+            : 'Foto de perfil'
+        }
+        onClose={() => {
+          if (savingPhoto) return;
+          setPhotoModal(null);
+        }}
+        primaryLabel="Guardar foto"
+        onPrimary={() => handleSavePhoto(false)}
+        primaryDisabled={!photoModal?.file}
+        primaryLoading={savingPhoto}
+        primaryLoadingLabel="Guardando..."
+        cancelLabel="Cancelar"
+        dismissOnOutside={false}
+        maxWidth="440px"
+      >
+        {photoModal && (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+              <Avatar
+                name={photoModal.user.displayName || photoModal.user.email}
+                src={resolveMediaUrl(photoModal.user.avatarUrl)}
+                size={64}
+              />
+              {photoModal.user.avatarUrl && (
+                <button
+                  type="button"
+                  style={actionButtonStyle}
+                  disabled={savingPhoto}
+                  onClick={() => handleSavePhoto(true)}
+                >
+                  Quitar foto
+                </button>
+              )}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label htmlFor="avatar-file" style={{ fontSize: '0.875rem', fontWeight: 600 }}>
+                Archivo de foto (PNG, JPEG o WebP, máx. 2 MB)
+              </label>
+              <input
+                id="avatar-file"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) =>
+                  setPhotoModal({ ...photoModal, file: e.target.files?.[0] ?? null })
+                }
+              />
             </div>
           </>
         )}

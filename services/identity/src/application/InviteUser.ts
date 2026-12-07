@@ -1,3 +1,4 @@
+import { parseAvatarUrl } from './avatarUrl';
 import {
   InviteUserUseCase,
   InviteUserInput,
@@ -78,6 +79,7 @@ export class InviteUserUseCaseImpl implements InviteUserUseCase {
       status: 'ACTIVE',
       passwordHash,
       monitorKind: role === 'MONITOR' ? (input.monitorKind as MonitorKind) : null,
+      avatarUrl: parseAvatarUrl(input.avatarUrl) ?? null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });

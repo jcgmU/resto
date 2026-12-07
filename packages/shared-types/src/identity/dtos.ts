@@ -41,6 +41,7 @@ export interface UserDTO {
   role: UserRole;
   status: UserStatus;
   monitorKind?: MonitorKind | string | null;
+  avatarUrl?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
