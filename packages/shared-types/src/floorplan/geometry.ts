@@ -206,3 +206,78 @@ export function containedIn(poly: Polygon, spacePts: Polygon, eps: number = EPS_
     !spacePts.some((v) => strictlyInside(v, poly, eps))
   );
 }
+
+/**
+ * Detects polygon overlap along shared or collinear boundaries by splitting each edge of A
+ * at nearby vertices and edge intersections of B, shifting each sufficiently long sub-segment's
+ * midpoint inward into A, and checking whether the shifted point lies strictly inside B.
+ */
+export function edgeSamplesOverlap(A: Polygon, B: Polygon, eps: number = EPS_M): boolean {
+  if (A.length < 3 || B.length < 3) return false;
+  const shift = 2 * eps;
+  const minSubsegLen = 4 * eps;
+
+  for (let i = 0; i < A.length; i++) {
+    const a = A[i];
+    const b = A[(i + 1) % A.length];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy);
+    if (len === 0 || len <= minSubsegLen) continue;
+
+    const lenSq = len * len;
+    const ts: number[] = [0, 1];
+
+    // 1. Split edge a-b at every vertex of B within eps and at intersections with edges of B.
+    for (const v of B) {
+      const t = ((v[0] - a[0]) * dx + (v[1] - a[1]) * dy) / lenSq;
+      if (t > 0 && t < 1 && segDist(v[0], v[1], a, b) <= eps) {
+        ts.push(t);
+      }
+    }
+
+    for (let k = 0; k < B.length; k++) {
+      const c = B[k];
+      const d = B[(k + 1) % B.length];
+      const cdx = d[0] - c[0];
+      const cdy = d[1] - c[1];
+      const den = dx * cdy - dy * cdx;
+      if (Math.abs(den) < 1e-12) continue;
+
+      const cax = c[0] - a[0];
+      const cay = c[1] - a[1];
+      const t = (cax * cdy - cay * cdx) / den;
+      const u = (cax * dy - cay * dx) / den;
+      if (t > 0 && t < 1 && u >= 0 && u <= 1) {
+        ts.push(t);
+      }
+    }
+
+    ts.sort((x, y) => x - y);
+
+    const nx = -dy / len;
+    const ny = dx / len;
+
+    // 2-3. For sub-segments longer than 4 * eps, test midpoint shifted 2 * eps into A's interior.
+    for (let s = 0; s + 1 < ts.length; s++) {
+      if ((ts[s + 1] - ts[s]) * len <= minSubsegLen) continue;
+      const tm = (ts[s] + ts[s + 1]) / 2;
+      const mx = a[0] + tm * dx;
+      const my = a[1] + tm * dy;
+      const p: Point = [mx + nx * shift, my + ny * shift];
+      const q: Point = [mx - nx * shift, my - ny * shift];
+
+      const inner: Point | null = inPoly(p[0], p[1], A)
+        ? p
+        : inPoly(q[0], q[1], A)
+          ? q
+          : null;
+
+      if (inner && strictlyInside(inner, B, eps)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}

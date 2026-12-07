@@ -11,6 +11,7 @@ import {
   strictlyInside,
   satOverlap,
   containedIn,
+  edgeSamplesOverlap,
 } from './geometry';
 import {
   FloorTable,
@@ -532,7 +533,9 @@ export function checkSpace(
     if (
       polysCross(pts as Polygon, other.polygon) ||
       (pts as Polygon).some((v) => strictlyInside(v, other.polygon)) ||
-      other.polygon.some((v) => strictlyInside(v, pts as Polygon))
+      other.polygon.some((v) => strictlyInside(v, pts as Polygon)) ||
+      edgeSamplesOverlap(pts as Polygon, other.polygon) ||
+      edgeSamplesOverlap(other.polygon, pts as Polygon)
     ) {
       return {
         code: 'SPACE_OVERLAP',
