@@ -31,7 +31,7 @@ Instrucciones del usuario:
 ## Pendiente
 APAGADO: el usuario pidio apagar el PC el 2026-12-08 00:39. Al volver, retomar con /team-resume; la demo (w4:pS) y los contenedores habra que levantarlos de nuevo.
 ORDEN DEL USUARIO (2026-12-07 18:45): "corrige todo lo que haya que corregir, solo avisame al final, sin cambiar nada de lo que llevamos". No enviar avisos ni preguntas intermedias; informe unico al terminar correcciones (handoff 2026-12-07-1845, incluye "Mesa Mesa 1") y entregas 4-9. Ante avisos de permiso, responder con una linea.
-Estado (2026-12-09): entregas 1-4 aprobadas (4 = c5423a7, verificada, ordering reconstruido); demo en resto-build-ruta-c5423a7. En curso: correcciones-pendientes (1850, "Mesa Mesa 1") por agy, luego entregas 5-9. Docker Desktop hay que abrirlo a mano tras reiniciar el PC (el auto-modo me bloquea abrirlo) y relanzar el vigilante (w4:pR) y la demo (w4:pS).
+Estado (2026-12-09 tarde): entregas 1-4 y correccion "Mesa Mesa 1" (f8ce04a) aprobadas y subidas a origin/feat/restaurar-como-estaba. Entrega 5 (modales + autocompletar contraseña) en curso por agy, sin commit (patch en resto-ecosistema/proyecto/entrega5-wip.patch); luego entregas 6-9. Demo en resto-build-claude-f8ce04a. Tras reiniciar: abrir Docker Desktop a mano, relanzar vigilante (w4:pR) y demo (w4:pS).
 (Lo que sigue es anterior y puede estar superado.)
 Sin procesos en segundo plano mios. Handoffs abiertos: 2026-12-07-1555-claude-a-planner.md (decisiones del hilo) y 2026-12-07-1840-planner-a-agy.md (entrega 3 espacios).
 Esperando decision del usuario: la terminal de mesero no envia platos con modificador obligatorio (400 MODIFIER_REQUIRED, sin aviso y deja la linea en el carrito). Preguntado si se manda a corregir.

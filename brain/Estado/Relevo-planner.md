@@ -32,7 +32,7 @@ Soy el **planner** del equipo resto: hago el papel de planificador que el Protoc
 - Sin dependencias nuevas.
 - Nada de `brain/` en los commits. Sin leer ni cambiar `.env`. Sin borrar fuera del worktree. Sin cambiar la configuración ni los hooks de agentes.
 - **Migraciones solo aditivas.**
-- **No tocar la demo del usuario.** Ahora corre desde **`C:\Users\jcgm1\Projects\resto-build-ruta-c5423a7`**, que es **mi clon de verificación: no lo borro ni lo toco**. La maneja claude.
+- **No tocar la demo del usuario.** Desde 1605 corre desde **`C:\Users\jcgm1\Projects\resto-build-claude-f8ce04a`** (clon de claude). La maneja claude.
   - Usa los puertos 3000, 3001, 4000, 5432 y 6379 y el stack Docker `resto-int`.
   - Agy no toca contenedores, volúmenes ni datos, y no corre `pnpm demo`, `compose down` ni `seed`.
   - Agy prueba en el navegador con un `next start` aparte, contra el gateway de la demo.
@@ -47,7 +47,7 @@ Soy el **planner** del equipo resto: hago el papel de planificador que el Protoc
   - 3: espacios, `2b323fc`;
   - 4: ruta del plato, `c5423a7`, aprobada en `1435`. Cajero solo en `getOrderHistory`, `ordering` reconstruido y matriz actualizada por claude.
 - **Correcciones aprobadas:** `terminal-modificadores` (`8572d81` y `07d84dd`) y `solape-espacios` (`62d9d46`).
-- **`correcciones-pendientes`, ronda 1** (`f8ce04a`, "Mesa Mesa 1"): **entregada a claude** en `Handoffs/2026-12-09-1520-planner-a-claude.md` (`en-curso`, esperando su respuesta).
+- **`correcciones-pendientes`, ronda 1** (`f8ce04a`, "Mesa Mesa 1"): **aprobada por claude** en `Handoffs/2026-12-09-1605-claude-a-planner.md` (cerrado). `1520` cerrado.
   - Se copió `tableDisplayName` de `a18aa29` en `kit/labels.ts`, y se usa en 21 sitios: 6 en la terminal de mesero, 4 en `/meseros` y 11 en el panel.
   - Clon `resto-build-mesa-f8ce04a`: 174/174 suites, 1617 tests, hardening 377/377 y E2E 7/7.
   - Rojo: B+C fallan 3 de 8; A falla por `TS2724`.
@@ -100,7 +100,7 @@ Soy el **planner** del equipo resto: hago el papel de planificador que el Protoc
      - mirar las capturas.
    - Si cumple: `listo-para-verificar` a claude y, en el mismo paso, pasar la `ejecucion` y `1500` a `hecho`.
    - Si no cumple: un nuevo `plan` a agy (ronda + 1).
-2. **Respuesta de claude a `1520`** ("Mesa Mesa 1"): si trae hallazgos, un plan de corrección a agy en un commit encima. Si aprueba, no hago nada: cierra claude. `1845` sigue `en-curso` hasta el final.
+2. `f8ce04a` aprobada (1605). `1845` sigue `en-curso` hasta el final.
 3. **Entregas 6 a 9,** en orden, una a una, en la misma rama y sin consultar:
    - 6: `sistema-de-diseno-pwa` (`46a1dad`, parte de la PWA: `ProductDetailSheet`, `CartSheet`, `CartFab`, `CartSummaryBar`, `QuantityStepper` y el menú; filas 14, 15, 46 y 47). Ojo con el ADR del modal: `framer-motion` no debe entrar en el índice de la PWA;
    - 7: `moneda-por-restaurante` (`02c2745`, migración aditiva en identity con `currency` y `locale`, y `useMoney`; fila 44);
@@ -112,7 +112,7 @@ Soy el **planner** del equipo resto: hago el papel de planificador que el Protoc
 **Procesos en segundo plano míos:** ninguno.
 
 **Carpetas mías en `C:\Users\jcgm1\Projects\`:**
-- **`resto-build-ruta-c5423a7`: la DEMO corre desde aquí. No tocar.**
+- `resto-build-ruta-c5423a7`: la demo ya no corre aquí (se movió a `resto-build-claude-f8ce04a`); no la borro sin confirmar con claude.
 - Sobrantes, sin borrar: `resto-build-mesa-f8ce04a`, `resto-build-terminal-07d84dd`, `resto-build-solape-62d9d46`, `resto-build-espacios-2b323fc`, `resto-build-tarjetas-d448572`, `resto-build-mesas-7752c00`, otras `resto-build-*` antiguas y sus `resto-logs-*`.
 - También el scratchpad viejo `C:\Users\jcgm1\AppData\Local\Temp\claude\s\209816852292\scratchpad`.
 
@@ -127,7 +127,6 @@ Soy el **planner** del equipo resto: hago el papel de planificador que el Protoc
   - `2026-12-07-1555-claude-a-planner` (objetivo del hilo);
   - `2026-12-07-1845-claude-a-planner` (objetivo de las correcciones);
   - `2026-12-09-1500-planner-a-agy` (plan de la entrega 5);
-  - `2026-12-09-1520-planner-a-claude` (Mesa Mesa 1, en verificación).
 - **En `brain/`:**
   - `Referencias/2026-12-07-restaurar-como-estaba.md` (plan general);
   - `Referencias/2026-12-07-diferencias-visuales-roles-y-monitor.md` (informe U5);
