@@ -14,6 +14,7 @@ import {
   KpiDelta,
   FeatureGuard,
   getTableDisplayName,
+  tableDisplayName,
   formatOrderNumber,
 } from '@packages/ui-components';
 import { Modal } from '@packages/ui-components/modal';
@@ -572,7 +573,7 @@ export default function DashboardPage() {
   const handleOcuparMesa = async (tableId: string, label: string) => {
     try {
       await staffOpenTableSession(tableId);
-      showToast(`Mesa ${label} ocupada correctamente`);
+      showToast(`${tableDisplayName(label)} ocupada correctamente`);
       await loadAllData({ silent: true });
     } catch (err: any) {
       showToast(err?.message || 'Error al ocupar mesa');
@@ -584,10 +585,10 @@ export default function DashboardPage() {
       const res = activeReservationsToday.find((r) => r.tableId === tableId);
       if (res) {
         await seatReservation(res.id);
-        showToast(`Cliente llegó: Mesa ${label} ocupada`);
+        showToast(`Cliente llegó: ${tableDisplayName(label)} ocupada`);
       } else {
         await staffOpenTableSession(tableId);
-        showToast(`Mesa ${label} ocupada`);
+        showToast(`${tableDisplayName(label)} ocupada`);
       }
       await loadAllData({ silent: true });
     } catch (err: any) {
@@ -650,7 +651,7 @@ export default function DashboardPage() {
         method: 'POST',
         body: JSON.stringify({ targetTableId: targetMoveTableId }),
       });
-      showToast(`Mesa ${movingTableData.sourceTableLabel} cambiada con éxito`);
+      showToast(`${tableDisplayName(movingTableData.sourceTableLabel)} cambiada con éxito`);
       setMovingTableData(null);
       setTargetMoveTableId('');
       await loadAllData({ silent: true });
@@ -703,7 +704,7 @@ export default function DashboardPage() {
         status: 'AVAILABLE',
       });
       setShowCreateTableModal(false);
-      showToast(`Mesa ${newTableLabel.trim()} creada`);
+      showToast(`${tableDisplayName(newTableLabel.trim())} creada`);
       await loadAllData({ silent: true });
     } catch (err: any) {
       setCreateTableError(err?.message || 'Error al crear la mesa');
@@ -720,7 +721,7 @@ export default function DashboardPage() {
       await deleteTable(deletingTable.tableId);
       const deletedLabel = deletingTable.label;
       setDeletingTable(null);
-      showToast(`Mesa ${deletedLabel} eliminada`);
+      showToast(`${tableDisplayName(deletedLabel)} eliminada`);
       await loadAllData({ silent: true });
     } catch (err: any) {
       if (err?.code === 'TABLE_HAS_ACTIVE_SESSION') {
@@ -1744,7 +1745,7 @@ export default function DashboardPage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {activeReservationsToday.map((res) => {
                 const tableMatch = tables.find((t) => t.tableId === res.tableId);
-                const tableLabel = tableMatch?.label ? `Mesa ${tableMatch.label}` : `Mesa ${res.tableId}`;
+                const tableLabel = tableMatch?.label ? tableDisplayName(tableMatch.label) : `Mesa ${res.tableId}`;
 
                 let timeStr = 'Hoy';
                 try {
@@ -1865,7 +1866,7 @@ export default function DashboardPage() {
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {serviceCalls.map((call) => {
                 const tableMatch = tables.find((t) => (t.tableId || (t as any).id) === call.tableId);
-                const tableLabel = tableMatch?.label ? `Mesa ${tableMatch.label}` : `Mesa ${call.tableId}`;
+                const tableLabel = tableMatch?.label ? tableDisplayName(tableMatch.label) : `Mesa ${call.tableId}`;
 
                 return (
                   <li
@@ -2066,7 +2067,7 @@ export default function DashboardPage() {
           zones={zones}
           onClose={() => setEditingTable(null)}
           onSuccess={async (updated) => {
-            showToast(`Mesa ${updated.label} actualizada`);
+            showToast(`${tableDisplayName(updated.label)} actualizada`);
             await loadAllData({ silent: true });
           }}
         />
@@ -2536,7 +2537,7 @@ export default function DashboardPage() {
                 >
                   {tables.map((t) => (
                     <option key={t.tableId} value={t.tableId}>
-                      Mesa {t.label} ({t.capacity || 4} puestos)
+                      {tableDisplayName(t.label)} ({t.capacity || 4} puestos)
                     </option>
                   ))}
                 </select>
@@ -2737,7 +2738,7 @@ export default function DashboardPage() {
           >
             <div>
               <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, color: 'var(--bento-text)' }}>
-                Cambiar Mesa {movingTableData.sourceTableLabel}
+                Cambiar {tableDisplayName(movingTableData.sourceTableLabel)}
               </h3>
               <p style={{ margin: '4px 0 0 0', fontSize: '0.8125rem', color: 'var(--bento-text-muted)' }}>
                 Selecciona la mesa libre a la cual trasladar la comanda y comensales.

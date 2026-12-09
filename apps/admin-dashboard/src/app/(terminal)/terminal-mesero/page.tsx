@@ -7,6 +7,7 @@ import {
   StatusChip,
   TabsPill,
   SlaDot,
+  tableDisplayName,
 } from '@packages/ui-components';
 import { Modal } from '@packages/ui-components/modal';
 import { formatCOP, TableDTO, ZoneDTO, ServiceCallDTO, OrderDTO } from '@packages/shared-types';
@@ -465,7 +466,7 @@ export default function TerminalMeseroPage() {
         { addedBy: realStaffUser }
       );
 
-      setOrderSuccessMessage(`¡Comanda enviada a cocina para Mesa ${orderTargetTable.label}!`);
+      setOrderSuccessMessage(`¡Comanda enviada a cocina para ${tableDisplayName(orderTargetTable.label)}!`);
       setActiveSessionId(null);
       if (successTimeoutRef.current) {
         clearTimeout(successTimeoutRef.current);
@@ -508,7 +509,7 @@ export default function TerminalMeseroPage() {
           {serviceCalls.map((call) => {
             const table = tables.find((t) => t.tableId === call.tableId || (t as any).id === call.tableId);
             const rawLabel = table?.label || call.tableId;
-            const tableDisplay = rawLabel.toLowerCase().startsWith('mesa') ? rawLabel : `Mesa ${rawLabel}`;
+            const tableDisplay = tableDisplayName(rawLabel);
             const isBill = call.type === 'BILL_REQUEST';
             const cId = call.callId || (call as any).id;
 
@@ -586,7 +587,7 @@ export default function TerminalMeseroPage() {
       {/* 2. Modal / Drawer para Toma de Comanda */}
       <Modal
         open={Boolean(orderTargetTable)}
-        title={orderTargetTable ? `Tomar Pedido — Mesa ${orderTargetTable.label}` : 'Tomar Pedido'}
+        title={orderTargetTable ? `Tomar Pedido — ${tableDisplayName(orderTargetTable.label)}` : 'Tomar Pedido'}
         onClose={() => {
           if (!isSubmittingOrder) {
             void handleCloseOrderModal();
@@ -946,7 +947,7 @@ export default function TerminalMeseroPage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, color: 'var(--bento-text-strong)' }}>
-                  Mesa {t.label}
+                  {tableDisplayName(t.label)}
                 </h3>
                 <p style={{ margin: '2px 0 0 0', fontSize: '0.75rem', color: 'var(--bento-text-muted)' }}>
                   {t.zoneName} • {t.capacity} puestos
@@ -1052,7 +1053,7 @@ export default function TerminalMeseroPage() {
       {/* Modal de Cambio de Mesa (R12) */}
       <Modal
         open={Boolean(movingSession)}
-        title={movingSession ? `Cambiar Mesa ${movingSession.sourceTableLabel}` : 'Cambiar Mesa'}
+        title={movingSession ? `Cambiar ${tableDisplayName(movingSession.sourceTableLabel)}` : 'Cambiar Mesa'}
         onClose={() => {
           if (!isSubmittingMove) {
             setMovingSession(null);
@@ -1137,7 +1138,7 @@ export default function TerminalMeseroPage() {
                     const zoneObj = zones.find((z) => z.id === t.zoneId);
                     return (
                       <option key={t.tableId} value={t.tableId}>
-                        Mesa {t.label} ({t.capacity || 4} puestos{zoneObj ? ` • ${zoneObj.name}` : ''})
+                        {tableDisplayName(t.label)} ({t.capacity || 4} puestos{zoneObj ? ` • ${zoneObj.name}` : ''})
                       </option>
                     );
                   })}

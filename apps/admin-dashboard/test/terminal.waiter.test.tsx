@@ -238,4 +238,40 @@ describe('U8: Terminal de Mesero Móvil-First (R6 Asignación por Zona, Llamadas
     expect(card2).toHaveAttribute('data-status', 'occupied');
     expect(card3).toHaveAttribute('data-status', 'available');
   });
+
+  test('6. Evita duplicar el prefijo "Mesa" cuando la etiqueta ya incluye "Mesa" y lo agrega cuando falta', async () => {
+    const tablesWithPrefixedLabels = [
+      { tableId: 'tbl-1', label: 'Mesa 1', capacity: 4, zoneId: 'zone-terraza', status: 'AVAILABLE' as const },
+      { tableId: 'tbl-2', label: '2', capacity: 2, zoneId: 'zone-terraza', status: 'AVAILABLE' as const },
+    ];
+
+    const jsonResponse = (data: any) => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => data,
+    });
+
+    global.fetch = jest.fn().mockImplementation((url: string) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/v1/zones')) return Promise.resolve(jsonResponse(sampleZones));
+      if (urlStr.includes('/v1/tables')) return Promise.resolve(jsonResponse(tablesWithPrefixedLabels));
+      if (urlStr.includes('/v1/sessions?status=active')) return Promise.resolve(jsonResponse([]));
+      if (urlStr.includes('/v1/service-calls')) return Promise.resolve(jsonResponse([]));
+      if (urlStr.includes('/v1/orders')) return Promise.resolve(jsonResponse([]));
+      if (urlStr.includes('/v1/tenant/settings')) {
+        return Promise.resolve(jsonResponse({ operatingMode: 'hybrid', estimatedPrepMinutes: 18 }));
+      }
+      if (urlStr.includes('/v1/graphql')) {
+        return Promise.resolve(jsonResponse({ data: { categories: [], products: [] } }));
+      }
+      return Promise.resolve(jsonResponse({}));
+    }) as any;
+
+    render(<TerminalMeseroPage />);
+
+    expect(await screen.findByText('Mesa 1')).toBeInTheDocument();
+    expect(screen.getByText('Mesa 2')).toBeInTheDocument();
+    expect(screen.queryByText(/Mesa Mesa 1/i)).not.toBeInTheDocument();
+  });
 });
