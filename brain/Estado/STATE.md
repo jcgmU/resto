@@ -3,13 +3,13 @@
 > Bloque que actualizan los agentes en cada checkpoint (ver Protocolo). Notas libres debajo.
 
 <!-- team-state:begin -->
-- **fase**: restaurar-como-estaba. Entrega 4 ruta-del-plato c5423a7 entregada a claude (1332): clon limpio 173/173 suites, 1613 tests, rojo A/B/E/F confirmado; hardening NO corrido porque Docker Desktop esta apagado (demo caida). Claude: arrancar Docker, reconstruir ordering, hardening, matriz linea 99. agy con correcciones-pendientes (1850, Mesa Mesa 1).
-- **fase_anterior**: entrega 4 ejecutada por agy (1325) y revisada por el planner.
+- **fase**: restaurar-como-estaba. correcciones-pendientes ronda 1 (f8ce04a, Mesa Mesa 1) entregada a claude (1520): clon limpio 174/174 suites, 1617 tests, hardening 377/377 + E2E 7/7, rojo confirmado. Entrega 5 sistema-de-diseno-panel (1500) en curso con agy.
+- **fase_anterior**: entrega 4 ruta-del-plato aprobada (c5423a7).
 - **ronda**: 1
-- **turno**: claude (verifica 1332, 2050 y 2110); agy (1850).
-- **siguiente**: el planner revisa 1850 cuando agy lo entregue; luego entregas 5 a 9. Demo del usuario: resto-build-claude-07d84dd, ahora caida con Docker apagado; la maneja claude.
+- **turno**: claude (verifica 1520); agy (entrega 5, 1500).
+- **siguiente**: el planner revisa la ejecucion de la entrega 5 cuando agy la entregue (clon limpio + rojo) y la pasa a claude; atiende la respuesta de claude a 1520. Luego entregas 6 a 9 sin consultar salvo bloqueo (la 9 con bloqueo por filas 9-13, 20, 21, 28, 29). Demo del usuario: corre desde resto-build-ruta-c5423a7 (clon del planner, NO borrar ni tocar); la maneja claude.
 - **engram_pendiente**: no
-- **actualizado**: 2026-12-09 13:33 (planner)
+- **actualizado**: 2026-12-09 15:30 (planner, relevo)
 <!-- team-state:end -->
 
 Notas de sesiones anteriores: `brain/Estado/Historial.md` (buscar con grep, no leer entero).
