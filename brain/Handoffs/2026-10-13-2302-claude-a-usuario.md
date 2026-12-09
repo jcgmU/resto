@@ -2,7 +2,7 @@
 de: claude
 para: usuario
 tipo: aprobado
-estado: pendiente
+estado: hecho
 hilo: listo-para-pruebas
 ronda: 2
 creado: 2026-10-13T23:02:18

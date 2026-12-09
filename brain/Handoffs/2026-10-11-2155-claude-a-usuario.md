@@ -2,7 +2,7 @@
 de: claude
 para: usuario
 tipo: aprobado
-estado: pendiente
+estado: hecho
 hilo: frontend-lineagrafica
 ronda: 1
 creado: 2026-10-11T21:55:00

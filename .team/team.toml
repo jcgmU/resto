@@ -6,11 +6,13 @@ created = "2026-10-11"
 [orchestrator]
 agent_name = "claude"
 kind = "claude"
-version = "2.1.296"
+version = "2.1.337"
 
 # 2026-10-17: kimi sin presupuesto (429). Planificador TEMPORAL = claude por decision del usuario (via Hermes); volver a kimi cuando recupere cuota.
 # 2026-10-21: kimi sin credito de nuevo (429 "credit balance running low"). Planificador TEMPORAL = claude por decision del usuario (via Hermes). Devolver el rol a kimi cuando recupere credito.
 # 2026-11-09: planificador TEMPORAL = agente Herdr "planner" (claude 2.1.319, pane w3:p1B, --dangerously-skip-permissions) por decision del usuario. Devolver el rol a kimi cuando recupere credito.
+# 2026-11-30: planificador TEMPORAL = agente Herdr "planner" (claude 2.1.332, pane w4:p3, modo de permisos normal; sesion eff65356-de88-4066-a3c6-cc39dae26b75). kimi sigue como rol oficial.
+# 2026-12-04: planificador TEMPORAL = agente Herdr "planner" (claude, pane w4:p3, bypass permissions, abierto por el usuario; sesion 24579af5-2ab1-4565-b107-e5707e93111f).
 [roles.planner]
 agent_name = "kimi"
 kind = "kimi"
@@ -20,5 +22,5 @@ last_session_id = "session_1fd392dc-2898-4304-9065-d6547ba24d2a"
 [roles.executor]
 agent_name = "agy"
 kind = "agy"
-version = "1.4.0"
-last_session_id = ""
+version = "1.5.24"
+last_session_id = "57b07697-7413-4d5b-80b7-949760c8dd86"
