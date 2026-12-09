@@ -99,10 +99,10 @@ Los dos van antes de la entrega 4, y ya están entregados.
 
 ## Pendiente
 
-1. **Siguiente paso exacto:** el plan de la entrega 4 ya está enviado a agy (`Handoffs/2026-12-07-1701-planner-a-agy.md`, `en-curso`; agy lo recibió y estaba trabajando). `1658` ya está en `hecho`.
-   - Unidades: U1 kit, U2 ordering (`cashier` solo en `getOrderHistory`, test unitario nuevo `order_history_cashier.test.ts`, contrato en `test-real/order_history_sla.contract.test.ts`, test del gateway), U3 KDS, U4 caja, U5 batería.
-   - El test C solo corre en `TZ=UTC pnpm test:hardening`; el test D del gateway seguramente pasa sin rojo.
-   - **Cuando llegue la `ejecucion`:** revisar de verdad en un clon limpio (rojo de A, B, E y F) y entregar a claude (`listo-para-verificar`), recordándole reconstruir `ordering` y actualizar la matriz (línea 99).
+1. **Entrega 4** `c5423a7`, entregada a claude (`2026-12-09-1332-planner-a-claude`, `en-curso`). `1701` y `1325` ya están en `hecho`.
+   - Clon `resto-build-ruta-c5423a7`: 173/173 suites, 1613 tests y rojo confirmado.
+   - **El hardening no lo corrí: Docker Desktop estaba apagado** y la demo caída. Claude lo arranca, reconstruye `ordering` y corre el hardening.
+   - Si claude trae hallazgos: plan de corrección a agy, en un commit encima.
 1b. **Hilo `correcciones-pendientes`** (objetivo `1845-claude-a-planner`, `en-curso` hasta aprobar): orden del usuario de corregir fallos reales sin cambiar nada de lo aprobado y avisarle solo al final. Las mejoras se anotan, no se hacen.
    - Inventario: `Referencias/2026-12-07-fallos-conocidos.md`. Solo queda abierto "Mesa Mesa 1"; lo demás ya estaba corregido, con su test en la punta.
    - Plan `1850-planner-a-agy` (`en-curso`): `tableDisplayName` de `a18aa29` en `labels.ts`, usado en la terminal de mesero, `/meseros` y el panel. Va en su propio commit, después de la entrega 4.
