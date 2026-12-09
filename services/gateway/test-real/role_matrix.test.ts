@@ -1182,7 +1182,7 @@ describe('I8: Real End-to-End Route x Role Matrix (No Nock, Ephemeral Postgres +
         } else if (role === 'CASHIER') {
           expect(listRes.status).toBe(403);
           expect(detailRes.status).toBe(200);
-          expect(histRes.status).toBe(403);
+          expect(histRes.status).toBe(200);
         } else if (role === 'CUSTOMER') {
           expect(listRes.status).toBe(403);
           expect(detailRes.status).toBe(403);

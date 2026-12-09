@@ -580,7 +580,7 @@ export class OrderUseCases {
       }
 
       const role = input.requester.role?.toLowerCase();
-      const isStaff = role && ['staff', 'manager', 'admin', 'monitor', 'waiter'].includes(role);
+      const isStaff = role && ['staff', 'manager', 'admin', 'monitor', 'waiter', 'cashier'].includes(role);
       if (!isStaff && order.sessionId !== input.requester.sessionId) {
         throw new ForbiddenError('No puedes ver el historial de órdenes de otra mesa');
       }
