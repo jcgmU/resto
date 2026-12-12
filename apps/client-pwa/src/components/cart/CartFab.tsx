@@ -1,4 +1,5 @@
 import React from 'react';
+import { Button } from '@packages/ui-components';
 
 export interface CartFabProps {
   itemCount?: number;
@@ -29,7 +30,7 @@ export function CartFab({ itemCount = 0, onClick }: CartFabProps) {
   };
 
   return (
-    <button
+    <Button
       data-component="cart-fab"
       data-testid="stub-cart-fab"
       onClick={onClick}
@@ -59,6 +60,6 @@ export function CartFab({ itemCount = 0, onClick }: CartFabProps) {
       >
         {itemCount}
       </span>
-    </button>
+    </Button>
   );
 }

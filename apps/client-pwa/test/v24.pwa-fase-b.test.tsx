@@ -340,6 +340,31 @@ describe('V24: PWA FASE B (Notas, Llamadas con tipo, Modo Waiter-Only e Imágene
         minHeight: 'var(--bento-touch-target, 44px)',
       });
     });
+
+    test('H3: call-waiter-btn usa el componente compartido Button (data-component="button")', async () => {
+      PwaApiClient.guestToken = 'token-guest-call';
+      PwaApiClient.session = { sessionId: 'sess-call-1', tableId: 'tb-4', tenantId: 't-call', status: 'active' };
+      global.fetch = jest.fn(async (url: any) => {
+        const urlStr = url.toString();
+        if (urlStr.includes('/tenant/settings')) {
+          return { ok: true, status: 200, json: async () => ({ operatingMode: 'hybrid' }) };
+        }
+        if (urlStr.includes('/graphql')) {
+          return { ok: true, status: 200, json: async () => ({ data: { categories: [], products: [] } }) };
+        }
+        if (urlStr.endsWith('/v1/cart')) {
+          return { ok: true, status: 200, json: async () => ({ items: [], total: 0 }) };
+        }
+        if (urlStr.endsWith('/v1/orders')) {
+          return { ok: true, status: 200, json: async () => [] };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      });
+
+      render(<ClientMenuPage params={{ tenantId: 't-call', tableId: 'tb-4' }} />);
+      const callBtn = await screen.findByTestId('call-waiter-btn');
+      expect(callBtn).toHaveAttribute('data-component', 'button');
+    });
   });
 
   describe('5. Productos Agotados e Imágenes (REF-6, N05, N12)', () => {

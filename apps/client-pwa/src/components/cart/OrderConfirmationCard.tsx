@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { OrderDTO } from '@packages/shared-types';
-import { StatusCard, ProgressNodes, StatusChip, ORDER_STATUS_LABELS, formatOrderNumber } from '@packages/ui-components';
+import { Button, StatusCard, ProgressNodes, StatusChip, ORDER_STATUS_LABELS, formatOrderNumber } from '@packages/ui-components';
 import { PwaApiClient } from '../../lib/api';
 
 export interface OrderConfirmationCardProps {
@@ -232,7 +232,7 @@ export function OrderConfirmationCard({
           Pedido enviado; ya no puede editarse
         </p>
 
-        <button
+        <Button
           type="button"
           onClick={onAddAnotherOrder}
           data-testid="add-another-order-btn"
@@ -254,7 +254,7 @@ export function OrderConfirmationCard({
           }}
         >
           Agregar otro pedido
-        </button>
+        </Button>
       </div>
 
       {!isPaidViaCheckout && statusInfo.problemSegment !== undefined && (
