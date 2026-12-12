@@ -855,5 +855,152 @@ describe('Bloque 3: Menu Admin Real (Tests Rojo)', () => {
       window.confirm = originalConfirm;
     }
   });
+
+  test('Modal de producto usa Modal del kit (data-component="modal"), no cierra al hacer click en backdrop y guarda al enviar', async () => {
+    let createdProductInput: any = null;
+    const originalFetch = global.fetch;
+
+    global.fetch = jest.fn(async (url: any, opts: any) => {
+      const urlStr = url.toString();
+      if (urlStr.includes('/v1/graphql')) {
+        const body = JSON.parse(opts.body);
+        if (body.query?.includes('createProduct')) {
+          createdProductInput = body.variables?.input;
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({
+              data: {
+                createProduct: {
+                  id: 'prod-modal-1',
+                  name: body.variables.input.name,
+                  price: body.variables.input.price,
+                  isAvailable: true,
+                  category: { id: 'cat-1' },
+                },
+              },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({
+            data: {
+              categories: [{ id: 'cat-1', name: 'Pizzas' }],
+              products: [],
+            },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }) as any;
+
+    try {
+      render(<MenuPage />);
+      await waitFor(() => {
+        expect(screen.getByText('Pizzas')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /nuevo producto/i }));
+
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveAttribute('data-component', 'modal');
+
+      const backdrop = screen.getByTestId('modal-backdrop');
+      fireEvent.click(backdrop);
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText(/nombre del producto/i), {
+        target: { value: 'Pizza Margarita' },
+      });
+      fireEvent.change(screen.getByLabelText(/precio en cop/i), {
+        target: { value: '25000' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /crear producto/i }));
+
+      await waitFor(() => {
+        expect(createdProductInput).toBeDefined();
+        expect(createdProductInput.name).toBe('Pizza Margarita');
+        expect(createdProductInput.price).toBe(25000);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.getByText('Nuevo Producto Creado')).toBeInTheDocument();
+      });
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  test('Modal de categoría usa Modal del kit (data-component="modal"), no cierra al hacer click en backdrop y guarda al enviar', async () => {
+    let createdCategoryInput: any = null;
+    const originalFetch = global.fetch;
+
+    global.fetch = jest.fn(async (url: any, opts: any) => {
+      const urlStr = url.toString();
+      if (urlStr.includes('/v1/graphql')) {
+        const body = JSON.parse(opts.body);
+        if (body.query?.includes('createCategory')) {
+          createdCategoryInput = body.variables?.input;
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({
+              data: {
+                createCategory: {
+                  id: 'cat-modal-1',
+                  name: body.variables.input.name,
+                },
+              },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({
+            data: {
+              categories: [{ id: 'cat-1', name: 'Pizzas' }],
+              products: [],
+            },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }) as any;
+
+    try {
+      render(<MenuPage />);
+      await waitFor(() => {
+        expect(screen.getByText('Pizzas')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /nueva categoría/i }));
+
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveAttribute('data-component', 'modal');
+
+      const backdrop = screen.getByTestId('modal-backdrop');
+      fireEvent.click(backdrop);
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText(/nombre de la categoría/i), {
+        target: { value: 'Bebidas Frías' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /guardar categoría/i }));
+
+      await waitFor(() => {
+        expect(createdCategoryInput).toBeDefined();
+        expect(createdCategoryInput.name).toBe('Bebidas Frías');
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.getByText('Nueva Categoría Creada')).toBeInTheDocument();
+      });
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
 });
 

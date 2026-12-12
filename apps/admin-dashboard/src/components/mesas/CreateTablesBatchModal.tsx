@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { TabsPill } from '@packages/ui-components';
+import { Modal } from '@packages/ui-components/modal';
 import type { ZoneDTO } from '@packages/shared-types';
 import { createTablesBatch } from '../../lib/tablesApi';
-import { FOCUSABLE_SELECTOR, type TableItem } from './types';
+import type { TableItem } from './types';
 
 export interface CreateTablesBatchModalProps {
   open: boolean;
@@ -37,8 +38,6 @@ export function CreateTablesBatchModal({
   zones = [],
   defaultZoneId,
 }: CreateTablesBatchModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
-
   const [mode, setMode] = useState<BatchMode>('prefix');
   const [prefix, setPrefix] = useState<string>('Mesa');
   const [countRaw, setCountRaw] = useState<string>('5');
@@ -71,47 +70,6 @@ export function CreateTablesBatchModal({
       setServerConflictKeys(new Set());
     }
   }, [open, zones, defaultZoneId]);
-
-  useEffect(() => {
-    if (!open) return;
-    const prevFocus = document.activeElement as HTMLElement | null;
-    modalRef.current?.focus();
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-        return;
-      }
-      if (e.key === 'Tab') {
-        if (!modalRef.current) return;
-        const nodes = Array.from(
-          modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-        );
-        if (nodes.length === 0) {
-          e.preventDefault();
-          return;
-        }
-        const first = nodes[0];
-        const last = nodes[nodes.length - 1];
-        const active = document.activeElement;
-        if (e.shiftKey && (active === first || active === modalRef.current)) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && active === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      prevFocus?.focus?.();
-    };
-  }, [open, onClose]);
 
   const existingKeySet = useMemo(() => {
     const keys = new Set<string>();
@@ -308,82 +266,14 @@ export function CreateTablesBatchModal({
     serverError ?? (showClientValidationAlert ? analysis.validationError : null);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="create-tables-batch-title"
-      ref={modalRef}
-      tabIndex={-1}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          onClose();
-          return;
-        }
-        if (e.key === 'Tab') {
-          if (!modalRef.current) return;
-          const nodes = Array.from(
-            modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-          );
-          if (nodes.length === 0) {
-            e.preventDefault();
-            return;
-          }
-          const first = nodes[0];
-          const last = nodes[nodes.length - 1];
-          const active = document.activeElement;
-          if (e.shiftKey && (active === first || active === modalRef.current)) {
-            e.preventDefault();
-            last.focus();
-          } else if (!e.shiftKey && active === last) {
-            e.preventDefault();
-            first.focus();
-          }
-        }
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
-        backdropFilter: 'blur(4px)',
-        WebkitBackdropFilter: 'blur(4px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1000,
-        padding: '16px',
-      }}
+    <Modal
+      open={true}
+      title="Crear varias mesas"
+      onClose={onClose}
+      maxWidth="520px"
+      dismissOnOutside={false}
+      footer={<></>}
     >
-      <div
-        style={{
-          backgroundColor: 'var(--bento-card-bg-solid)',
-          color: 'var(--bento-text)',
-          padding: '24px',
-          borderRadius: 'var(--bento-card-radius)',
-          width: '100%',
-          maxWidth: '520px',
-          border: '1px solid var(--bento-border)',
-          boxShadow: 'var(--bento-card-shadow)',
-          maxHeight: '90vh',
-          overflowY: 'auto',
-        }}
-      >
-        <h2
-          id="create-tables-batch-title"
-          style={{
-            margin: '0 0 16px 0',
-            fontSize: '1.25rem',
-            fontWeight: 600,
-            fontFamily: 'var(--bento-font-heading)',
-            color: 'var(--bento-text-strong)',
-          }}
-        >
-          Crear varias mesas
-        </h2>
 
         <div style={{ marginBottom: '16px' }}>
           <TabsPill
@@ -780,7 +670,6 @@ export function CreateTablesBatchModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

@@ -75,6 +75,7 @@ describe('U7 + U9: EditTableModal y BatchEditModal (Suite + Q4)', () => {
 
       const dialog = screen.getByRole('dialog');
       expect(dialog).toHaveAttribute('aria-modal', 'true');
+      expect(dialog).toHaveAttribute('data-component', 'modal');
       expect(within(dialog).getByText('Editar Mesa 1')).toBeInTheDocument();
 
       const labelInput = screen.getByLabelText(/Nombre de la mesa/i) as HTMLInputElement;

@@ -1,8 +1,5 @@
 import type { TableLifecycle, TableStatus } from '@packages/shared-types';
 
-export const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
 export interface TableItem {
   tableId: string;
   label: string;

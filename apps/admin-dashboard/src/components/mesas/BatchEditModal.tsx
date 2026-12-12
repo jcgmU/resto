@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Modal } from '@packages/ui-components/modal';
 import type { ZoneDTO } from '@packages/shared-types';
-import { FOCUSABLE_SELECTOR, type TableItem } from './types';
+import type { TableItem } from './types';
 import { isTableDisabled, type TableUpdatePatch, updateTablesBatch } from '../../lib/tablesApi';
 
 export interface BatchEditModalProps {
@@ -34,7 +35,6 @@ export function BatchEditModal({
   onClose,
   onSuccess,
 }: BatchEditModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<RowDraft[]>([]);
   const [prefix, setPrefix] = useState('Mesa');
   const [startNumber, setStartNumber] = useState('1');
@@ -63,47 +63,6 @@ export function BatchEditModal({
     setConflictIds(new Set());
     setConflictLabelKeys(new Set());
   }, [open, tables, initialMode]);
-
-  useEffect(() => {
-    if (!open || tables.length === 0) return;
-    const prevFocus = document.activeElement as HTMLElement | null;
-    modalRef.current?.focus();
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-        return;
-      }
-      if (e.key === 'Tab') {
-        if (!modalRef.current) return;
-        const nodes = Array.from(
-          modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-        );
-        if (nodes.length === 0) {
-          e.preventDefault();
-          return;
-        }
-        const first = nodes[0];
-        const last = nodes[nodes.length - 1];
-        const active = document.activeElement;
-        if (e.shiftKey && (active === first || active === modalRef.current)) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && active === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      prevFocus?.focus?.();
-    };
-  }, [open, tables.length, onClose]);
 
   const validation = useMemo(() => {
     const counts = new Map<string, number>();
@@ -298,106 +257,14 @@ export function BatchEditModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="batch-edit-modal-title"
-      ref={modalRef}
-      tabIndex={-1}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          onClose();
-          return;
-        }
-        if (e.key === 'Tab') {
-          if (!modalRef.current) return;
-          const nodes = Array.from(
-            modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-          );
-          if (nodes.length === 0) {
-            e.preventDefault();
-            return;
-          }
-          const first = nodes[0];
-          const last = nodes[nodes.length - 1];
-          const active = document.activeElement;
-          if (e.shiftKey && (active === first || active === modalRef.current)) {
-            e.preventDefault();
-            last.focus();
-          } else if (!e.shiftKey && active === last) {
-            e.preventDefault();
-            first.focus();
-          }
-        }
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
-        backdropFilter: 'blur(4px)',
-        WebkitBackdropFilter: 'blur(4px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1000,
-        padding: '16px',
-      }}
+    <Modal
+      open={true}
+      title={`Editar ${tables.length} ${tables.length === 1 ? 'mesa' : 'mesas'} en lote`}
+      onClose={onClose}
+      maxWidth="680px"
+      dismissOnOutside={false}
+      footer={<></>}
     >
-      <div
-        style={{
-          backgroundColor: 'var(--bento-card-bg-solid)',
-          color: 'var(--bento-text)',
-          padding: '24px',
-          borderRadius: 'var(--bento-card-radius)',
-          width: '100%',
-          maxWidth: '680px',
-          maxHeight: '90vh',
-          overflowY: 'auto',
-          boxShadow: 'var(--bento-card-shadow)',
-          border: '1px solid var(--bento-border)',
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: '16px',
-          }}
-        >
-          <h2
-            id="batch-edit-modal-title"
-            style={{
-              margin: 0,
-              fontSize: '1.25rem',
-              fontWeight: 600,
-              fontFamily: 'var(--bento-font-heading)',
-              color: 'var(--bento-text-strong)',
-            }}
-          >
-            Editar {tables.length} {tables.length === 1 ? 'mesa' : 'mesas'} en lote
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar modal"
-            style={{
-              background: 'none',
-              border: 'none',
-              fontSize: '1.25rem',
-              cursor: 'pointer',
-              color: 'var(--bento-text-muted)',
-              padding: '4px',
-            }}
-          >
-            ✕
-          </button>
-        </div>
 
         {serverError && (
           <div
@@ -856,7 +723,6 @@ export function BatchEditModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

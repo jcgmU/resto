@@ -1,5 +1,6 @@
-import React, { useEffect, useRef } from 'react';
-import { FOCUSABLE_SELECTOR, type TableItem, type TableQrData } from './types';
+import React from 'react';
+import { Modal } from '@packages/ui-components/modal';
+import type { TableItem, TableQrData } from './types';
 
 export interface QrModalProps {
   activeTableQr: TableItem | null;
@@ -26,153 +27,18 @@ export function QrModal({
   onClose,
   canMutate = true,
 }: QrModalProps) {
-  const qrModalRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!activeTableQr) return;
-    const prevFocus = document.activeElement as HTMLElement | null;
-    qrModalRef.current?.focus();
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-        return;
-      }
-      if (e.key === 'Tab') {
-        if (!qrModalRef.current) return;
-        const nodes = Array.from(
-          qrModalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-        );
-        if (nodes.length === 0) {
-          e.preventDefault();
-          return;
-        }
-        const first = nodes[0];
-        const last = nodes[nodes.length - 1];
-        const active = document.activeElement;
-        if (e.shiftKey && (active === first || active === qrModalRef.current)) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && active === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      prevFocus?.focus?.();
-    };
-  }, [activeTableQr, onClose]);
-
   if (!activeTableQr) return null;
 
   const displayLabel = formatTableHeading(activeTableQr.label);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="qr-modal-title"
-      ref={qrModalRef}
-      tabIndex={-1}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          onClose();
-          return;
-        }
-        if (e.key === 'Tab') {
-          if (!qrModalRef.current) return;
-          const nodes = Array.from(
-            qrModalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-          );
-          if (nodes.length === 0) {
-            e.preventDefault();
-            return;
-          }
-          const first = nodes[0];
-          const last = nodes[nodes.length - 1];
-          const active = document.activeElement;
-          if (e.shiftKey && (active === first || active === qrModalRef.current)) {
-            e.preventDefault();
-            last.focus();
-          } else if (!e.shiftKey && active === last) {
-            e.preventDefault();
-            first.focus();
-          }
-        }
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'color-mix(in srgb, var(--bento-accent-strong) 45%, transparent)',
-        backdropFilter: 'blur(4px)',
-        WebkitBackdropFilter: 'blur(4px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1000,
-        padding: '16px',
-      }}
+    <Modal
+      open={true}
+      title={`QR ${displayLabel}`}
+      onClose={onClose}
+      maxWidth="460px"
+      footer={<></>}
     >
-      <div
-        style={{
-          backgroundColor: 'var(--bento-card-bg-solid)',
-          color: 'var(--bento-text)',
-          padding: '24px',
-          borderRadius: 'var(--bento-card-radius)',
-          width: '100%',
-          maxWidth: '460px',
-          boxShadow: 'var(--bento-card-shadow)',
-          border: '1px solid var(--bento-border)',
-          textAlign: 'center',
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: '16px',
-          }}
-        >
-          <h2
-            id="qr-modal-title"
-            style={{
-              margin: 0,
-              fontSize: '1.25rem',
-              fontWeight: 600,
-              fontFamily: 'var(--bento-font-heading)',
-              color: 'var(--bento-text-strong)',
-            }}
-          >
-            {`QR ${displayLabel}`}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar modal"
-            style={{
-              background: 'none',
-              border: 'none',
-              fontSize: '1.25rem',
-              cursor: 'pointer',
-              color: 'var(--bento-text-muted)',
-              padding: '4px',
-            }}
-          >
-            ✕
-          </button>
-        </div>
 
         {qrError && (
           <div
@@ -287,7 +153,6 @@ export function QrModal({
             </div>
           </div>
         ) : null}
-      </div>
-    </div>
+    </Modal>
   );
 }

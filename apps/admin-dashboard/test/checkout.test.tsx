@@ -423,4 +423,41 @@ describe('C. Admin Dashboard — Vista de Checkout (Tests 13-19)', () => {
     rerender(<BillSummaryCard bill={sampleBill} error="BILL_NOT_FOUND" />);
     expect(screen.getByText(/no se encontró cuenta para esta sesión/i)).toBeInTheDocument();
   });
+
+  test('U3 (D) ReleaseTableModal usa Modal (data-component="modal"), deshabilita Confirmar liberación con saldo pendiente y bloquea Escape mientras libera', () => {
+    const onConfirm = jest.fn();
+    const onClose = jest.fn();
+
+    const { rerender } = render(
+      <ReleaseTableModal
+        open={true}
+        tableName="Mesa 5"
+        pendingAmount={12000}
+        onConfirm={onConfirm}
+        onClose={onClose}
+      />
+    );
+
+    const dialog = screen.getByRole('dialog', { name: /liberar mesa/i });
+    expect(dialog).toHaveAttribute('data-component', 'modal');
+
+    const confirmBtn = within(dialog).getByRole('button', { name: /confirmar liberación/i });
+    expect(confirmBtn).toBeDisabled();
+
+    rerender(
+      <ReleaseTableModal
+        open={true}
+        tableName="Mesa 5"
+        pendingAmount={0}
+        loading={true}
+        onConfirm={onConfirm}
+        onClose={onClose}
+      />
+    );
+
+    const loadingDialog = screen.getByRole('dialog', { name: /liberar mesa/i });
+    fireEvent.keyDown(loadingDialog, { key: 'Escape' });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });
