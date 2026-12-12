@@ -1002,5 +1002,51 @@ describe('Bloque 3: Menu Admin Real (Tests Rojo)', () => {
       global.fetch = originalFetch;
     }
   });
+
+  test('Abrir "Nuevo Producto" no muestra el aviso de producto creado', async () => {
+    let createProductCalls = 0;
+    const originalFetch = global.fetch;
+
+    const fetchMock = jest.fn(async (url: any, opts: any) => {
+      const urlStr = url.toString();
+      if (urlStr.includes('/v1/graphql')) {
+        const body = JSON.parse(opts.body);
+        if (body.query?.includes('createProduct') || body.query?.includes('mutation')) {
+          createProductCalls++;
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({
+            data: {
+              categories: [{ id: 'cat-1', name: 'Pizzas' }],
+              products: [],
+            },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+    global.fetch = fetchMock as any;
+
+    try {
+      render(<MenuPage />);
+      await waitFor(() => {
+        expect(screen.getByText('Pizzas')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /nuevo producto/i }));
+
+      const dialog = await screen.findByRole('dialog');
+      expect(dialog).toBeInTheDocument();
+      expect(screen.getByText('Crear Nuevo Producto')).toBeInTheDocument();
+
+      expect(screen.queryByText(/Nuevo Producto Creado/i)).not.toBeInTheDocument();
+      expect(createProductCalls).toBe(0);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
 });
 

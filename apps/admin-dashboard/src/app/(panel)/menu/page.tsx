@@ -189,8 +189,6 @@ export default function MenuPage() {
   const handleOpenModal = () => {
     setEditingProduct(null);
     setShowModal(true);
-    setToastMessage('Nuevo Producto Creado');
-    setCreated(true);
     setModalError(null);
     setNewProdName('');
     setNewProdPrice('');

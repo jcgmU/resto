@@ -54,16 +54,91 @@ describe('E.1 Admin Dashboard — Comportamiento Bento Box (Tests 31-36)', () =>
   });
 
   test('33. Crear producto: el formulario dispara createProduct con el categoryId seleccionado y el grid se refresca', async () => {
-    render(<MenuPage />);
-    const createBtn = await screen.findByRole('button', { name: /Nuevo Producto/i });
-    await waitFor(() => {
-      expect(createBtn).not.toBeDisabled();
-    });
-    fireEvent.click(createBtn);
+    let createProductInput: any = null;
+    const prevFetch = global.fetch;
 
-    await waitFor(() => {
-      expect(screen.getByText(/Nuevo Producto Creado/i)).toBeInTheDocument();
+    global.fetch = jest.fn(async (url: any, options: any) => {
+      const urlStr = url.toString();
+      if (urlStr.includes('/v1/graphql') && options?.method === 'POST') {
+        const body = options?.body ? JSON.parse(options.body) : {};
+        if (body.query && body.query.includes('mutation') && body.query.includes('createProduct')) {
+          createProductInput = body.variables?.input;
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({
+              data: {
+                createProduct: {
+                  id: 'prod-33',
+                  name: createProductInput?.name || 'Empanadas',
+                  price: createProductInput?.price || 12000,
+                  isAvailable: true,
+                  category: { id: createProductInput?.categoryId || 'cat-2' },
+                },
+              },
+            }),
+          } as any;
+        }
+
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({
+            data: {
+              categories: [
+                { id: 'cat-1', name: 'Entradas' },
+                { id: 'cat-2', name: 'Platos Fuertes' },
+              ],
+              products: createProductInput
+                ? [
+                    {
+                      id: 'prod-33',
+                      name: createProductInput.name,
+                      price: createProductInput.price,
+                      isAvailable: true,
+                      category: { id: createProductInput.categoryId },
+                    },
+                  ]
+                : [],
+            },
+          }),
+        } as any;
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({}),
+      } as any;
     });
+
+    try {
+      render(<MenuPage />);
+      const createBtn = await screen.findByRole('button', { name: /Nuevo Producto/i });
+      await waitFor(() => {
+        expect(createBtn).not.toBeDisabled();
+      });
+      fireEvent.click(createBtn);
+
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.change(within(dialog).getByLabelText(/^nombre/i), { target: { value: 'Empanadas' } });
+      fireEvent.change(within(dialog).getByLabelText(/^precio/i), { target: { value: '12000' } });
+      fireEvent.change(within(dialog).getByLabelText(/^categoría/i), { target: { value: 'cat-2' } });
+
+      fireEvent.click(within(dialog).getByRole('button', { name: /crear producto/i }));
+
+      await waitFor(() => {
+        expect(createProductInput).toBeDefined();
+        expect(createProductInput.categoryId).toBe('cat-2');
+        expect(screen.getByText(/Nuevo Producto Creado/i)).toBeInTheDocument();
+        expect(screen.getByText('Empanadas')).toBeInTheDocument();
+      });
+    } finally {
+      global.fetch = prevFetch;
+    }
   });
 
   test('34. AvailabilityToggle dispara setProductAvailability; el control expone role="switch" y aria-checked coherente con el estado', () => {
